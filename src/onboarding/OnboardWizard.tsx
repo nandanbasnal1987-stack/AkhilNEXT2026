@@ -3,7 +3,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import type { ChangeEvent, FormEvent, KeyboardEvent as ReactKeyEvent, ReactNode } from 'react';
 import { ArrowLeft, ArrowRight, Check, Copy, Info, Loader2, Mail, X } from 'lucide-react';
-import { ApiError, api } from './api/onboarding';
+import { ApiError, api, isMock } from './api/onboarding';
 import type { AvailabilityQuery, BillingCycle, DraftData, Facility, Plan, PlanCode, Quote, SubmitPayload, SubmitResult } from './api/onboarding';
 import { Field, useDebounced } from './onboardUi';
 import ClinicPreview from './ClinicPreview';
@@ -368,7 +368,7 @@ export default function OnboardWizard({ variant, initialPlan, onClose, onContact
   const pinD = useDebounced(v.pincode, 350);
   useEffect(() => {
     const p = pinD.trim();
-    if (!/^d{5,6}$/.test(p)) return undefined;
+    if (!/^\d{5,6}$/.test(p)) return undefined;
     let live = true;
     lookupPin(p, v.country, !countryManual.current).then((hit) => {
       if (!live || !hit) return;
@@ -381,7 +381,7 @@ export default function OnboardWizard({ variant, initialPlan, onClose, onContact
   const billPinD = useDebounced(v.billing_pincode, 350);
   useEffect(() => {
     const p = billPinD.trim();
-    if (v.same_as_contact || !/^d{5,6}$/.test(p)) return undefined;
+    if (v.same_as_contact || !/^\d{5,6}$/.test(p)) return undefined;
     let live = true;
     lookupPin(p, v.country, false).then((hit) => {
       if (!live || !hit) return;
@@ -1002,6 +1002,7 @@ export default function OnboardWizard({ variant, initialPlan, onClose, onContact
     content = (
       <form onSubmit={onSubmit} noValidate className="w-form">
         <div className="w-body">
+          {isMock && <p className="o-alert" role="status">Demo mode: the server address is not configured, so this application is kept in this browser only and will not reach our team.</p>}
           {body()}
           {formError && <p className="o-alert" role="alert">{formError}</p>}
         </div>
