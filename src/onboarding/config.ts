@@ -16,6 +16,7 @@ const withScheme = (v: string) => (v && !/^[a-z][a-z0-9+.-]*:\/\//i.test(v) ? `h
 const raw = {
   NETWORK: trim(process.env.NEXT_PUBLIC_NETWORK).toUpperCase(),
   API_BASE_URL: trim(process.env.NEXT_PUBLIC_API_BASE_URL),
+  LOCAL_BASE_URL: trim(process.env.NEXT_PUBLIC_LOCAL_BASE_URL),
   DEV_BASE_URL: trim(process.env.NEXT_PUBLIC_DEV_BASE_URL),
   TEST_BASE_URL: trim(process.env.NEXT_PUBLIC_TEST_BASE_URL),
   DEMO_BASE_URL: trim(process.env.NEXT_PUBLIC_DEMO_BASE_URL),
@@ -46,22 +47,20 @@ export const NETWORK_URLS: Record<Network, string> = {
   PROD: withScheme(raw.PROD_BASE_URL),
 };
 
-/** Where each backend listens on a developer machine (the same ports the backend uses per NETWORK). */
-const LOCAL_BACKEND: Record<Network, string> = {
-  DEV: 'http://localhost:5003',
-  TEST: 'http://localhost:5002',
-  DEMO: 'http://localhost:5001',
-  UAT: 'http://localhost:5004',
-  PROD: 'http://localhost:5006',
-};
+/** The backend on a developer machine (`npm run dev`). One address whatever the network; NEXT_PUBLIC_LOCAL_BASE_URL changes it. */
+const LOCAL_BACKEND = noSlash(withScheme(raw.LOCAL_BASE_URL)) || 'http://localhost:5001';
 
 /**
- * Backend origin the browser calls. Order: NEXT_PUBLIC_API_BASE_URL (explicit override), the URL of the chosen
- * NETWORK, then the local port of that network, only while running `npm run dev`. Empty means demo mode.
+ * Backend origin the browser calls. Order:
+ *  1. NEXT_PUBLIC_API_BASE_URL (explicit override, any mode);
+ *  2. `npm run dev`: the local backend (NEXT_PUBLIC_LOCAL_BASE_URL, default http://localhost:5001);
+ *  3. a built / deployed site: the URL of the chosen NETWORK (NEXT_PUBLIC_<NETWORK>_BASE_URL, an https host).
+ * Empty means demo mode (nothing is sent to a server); NEXT_PUBLIC_USE_MOCK=true forces it.
  */
+const IS_DEV = process.env.NODE_ENV !== 'production';
 export const API_ORIGIN = raw.USE_MOCK
   ? ''
-  : noSlash(withScheme(raw.API_BASE_URL) || NETWORK_URLS[NETWORK] || (process.env.NODE_ENV !== 'production' ? LOCAL_BACKEND[NETWORK] : ''));
+  : noSlash(withScheme(raw.API_BASE_URL) || (IS_DEV ? LOCAL_BACKEND : NETWORK_URLS[NETWORK]));
 
 /** Demo mode: applications stay in this browser (a localStorage mock) and never reach the backend. */
 export const IS_MOCK = API_ORIGIN === '';
