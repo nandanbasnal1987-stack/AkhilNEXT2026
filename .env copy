@@ -1,0 +1,39 @@
+NEXT_PUBLIC_NETWORK=DEMO
+# NEXT_PUBLIC_DEV_BASE_URL=http://localhost:5003
+# NEXT_PUBLIC_TEST_BASE_URL=http://localhost:5002
+# # NEXT_PUBLIC_TEST_BASE_URL=http://test.augastam.com
+# NEXT_PUBLIC_DEMO_BASE_URL=http://localhost:5001
+# NEXT_PUBLIC_DEMO_BASE_URL=http://demo.augastam.com
+NEXT_PUBLIC_UAT_BASE_URL=https://hisuat.akhilsystems.com
+NEXT_PUBLIC_PROD_BASE_URL=https://augastam.com
+ 
+# Optional: one explicit backend origin that wins over the per-network values above.
+# NEXT_PUBLIC_API_BASE_URL=
+ 
+# true = demo mode: applications stay in the browser and are not sent to any backend.
+NEXT_PUBLIC_USE_MOCK=false
+NEXT_PUBLIC_SITE_URL=http://localhost:5173
+ 
+# ---------------------------------------------------------------- company, contact and social links
+NEXT_PUBLIC_COMPANY_NAME=Akhil Systems Pvt. Ltd.
+NEXT_PUBLIC_COMPANY_URL=https://akhilsystems.com
+NEXT_PUBLIC_CONTACT_EMAIL=sales@akhilsystems.com
+NEXT_PUBLIC_PRIVACY_URL=https://akhilsystems.com/privacy-policy-2/
+NEXT_PUBLIC_LINKEDIN_URL=https://www.linkedin.com/company/1695279
+NEXT_PUBLIC_FACEBOOK_URL=https://www.facebook.com/AkhilSystems
+NEXT_PUBLIC_INSTAGRAM_URL=https://www.instagram.com/AkhilSystems
+NEXT_PUBLIC_YOUTUBE_URL=https://www.youtube.com/channel/UCyxwHghu_3_7eviVvtTzy9Q
+ 
+# ---------------------------------------------------------------- media
+# Hero photo on the landing page (its host is allowed for next/image automatically).
+NEXT_PUBLIC_HERO_IMAGE_URL=https://images.unsplash.com/photo-1589279003513-467d320f47eb?q=80&w=2940&auto=format&fit=crop
+ 
+# ---------------------------------------------------------------- sign-in site per network
+# Where an approved clinic signs in (the Augastam app, not the API). Shown as "Open the sign-in page" once an application
+# is ready. NEXT_PUBLIC_APP_URL overrides the one for the chosen network.
+NEXT_PUBLIC_DEV_APP_URL=
+NEXT_PUBLIC_TEST_APP_URL=https://test.augastam.com
+NEXT_PUBLIC_DEMO_APP_URL=https://demo.augastam.com
+NEXT_PUBLIC_UAT_APP_URL=
+NEXT_PUBLIC_PROD_APP_URL=https://augastam.com
+# NEXT_PUBLIC_APP_URL=

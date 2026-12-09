@@ -53,6 +53,7 @@ export default function RootLayout({ children }) {
   return (
     <html lang="en" data-scroll-behavior="smooth">
       <body>
+        
         <OnboardProvider>
           <div id="root">
             <Topbar />

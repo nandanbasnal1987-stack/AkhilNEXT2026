@@ -974,7 +974,7 @@ export default function OnboardWizard({ variant, initialPlan, onClose, onContact
 
         <section className="w-ok-sec">
           <h4>What&apos;s Next?</h4>
-          <p>Thanks, {v.contact_person.trim() || 'there'}. Your request has been submitted successfully and a confirmation was sent to <b>{v.email_id.trim()}</b>.</p>
+          <p>Thanks, <span className='text-uppercase'> {v.contact_person.trim() || 'there'}</span>. Your request has been submitted successfully and a confirmation was sent to <b>{v.email_id.trim()}</b>.</p>
           <ol className="w-ok-steps">
             <li>Your application will be reviewed by our administration team.</li>
             <li>Your clinic environment and configuration will be prepared.</li>

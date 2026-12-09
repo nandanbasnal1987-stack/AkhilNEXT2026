@@ -11,9 +11,9 @@ export default function Header() {
   return (
     <div className="section-1">
       <div className={`bar${dismissed ? " gone" : ""}`} id="sec1-bar">
-        <a href="#">
-          LIVE WEBINAR - OCT 23 | See Augastam Clinical in roll!!!  | Save your spot →
-        </a>
+        
+         <span style={{color:'#ffffff', opacity:'1'}}>Contact us at: <a href="mailto:sales@akhilsystems.com">sales@akhilsystems.com</a></span>
+        
         {" "}
         <button id="sec1-close" aria-label="Dismiss announcement"
           onClick={() => setDismissed(true)}>
