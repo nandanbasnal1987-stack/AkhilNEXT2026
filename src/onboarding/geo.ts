@@ -282,7 +282,17 @@ export function splitPhone(phone: string): { iso: string; dial: string; national
 
 export function joinPhone(dial: string, national: string): string {
   const n = national.trim() ? national : '';
-  return !n || dial === DEFAULT_DIAL.dial || n.trim().startsWith('+') ? n : `${dial} ${n}`;
+  if (n.trim().startsWith('+')) return n; // an international number being typed; its code moves into the picker once it parses
+  if (dial === DEFAULT_DIAL.dial) return indianDigits(n);
+  return n ? `${dial} ${n}` : '';
+}
+
+/** India (+91): digits only, at most 10; a pasted leading 0 or 91 is dropped ("09876543210", "919876543210"). */
+function indianDigits(raw: string): string {
+  let d = raw.replace(/\D/g, '');
+  if (d.length > 10 && d.startsWith('0')) d = d.replace(/^0+/, '');
+  if (d.length > 10 && d.startsWith('91')) d = d.slice(2);
+  return d.slice(0, 10);
 }
 
 /** The contact phone: Indian rules without a code, otherwise a valid number for the chosen code. */

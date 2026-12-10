@@ -858,7 +858,7 @@ export default function OnboardWizard({ variant, initialPlan, onClose, onContact
                   aria-invalid={err('phone') ? true : undefined}
                   aria-describedby={err('phone') ? 'w-phone-msg' : undefined}
                   type="tel"
-                  placeholder={phoneCc.dial === DEFAULT_DIAL.dial ? 'e.g. 98765 43210' : 'Phone number'}
+                  placeholder={phoneCc.dial === DEFAULT_DIAL.dial ? 'e.g. 9876543210' : 'Phone number'}
                   maxLength={18}
                   autoComplete="tel-national"
                   inputMode="tel"
@@ -961,7 +961,7 @@ export default function OnboardWizard({ variant, initialPlan, onClose, onContact
                   aria-invalid={err('billing_phone') ? true : undefined}
                   aria-describedby={err('billing_phone') ? 'w-billing_phone-msg' : undefined}
                   type="tel"
-                  placeholder={billCc.dial === DEFAULT_DIAL.dial ? 'e.g. 98765 43210' : 'Phone number'}
+                  placeholder={billCc.dial === DEFAULT_DIAL.dial ? 'e.g. 9876543210' : 'Phone number'}
                   maxLength={18}
                   autoComplete="off"
                   inputMode="tel"
