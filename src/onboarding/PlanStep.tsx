@@ -217,7 +217,20 @@ export default function PlanStep({ plans, plansReady, onContact, planError, plan
           </div>
 
           <div className="pl-sum" aria-live="polite">
-            <div className="pl-sum-h">Your plan {busy && <Loader2 size={14} className="spin" aria-hidden="true" />}</div>
+            <div className="pl-sum-h">
+              Your plan
+              {/* the exchange-rate line and the "no payment now" line live in this (i) tooltip: shown on hover, tap or keyboard focus */}
+              <span className="pl-tip" tabIndex={0} aria-label="Pricing details" aria-describedby="pl-tip-box">
+                <Info size={14} aria-hidden="true" />
+                <span className="pl-tip-box" id="pl-tip-box" role="tooltip">
+                  {quote?.rates && (
+                    <span>Converted at {quote.currency.rate_per_usd.toLocaleString(undefined, { maximumFractionDigits: 4 })} {quote.currency.code} per US dollar, updated {dateOf(quote.rates.updated_at)}. {quote.rates.attribution}.</span>
+                  )}
+                  <span>No payment is taken now. An invoice is sent after your application is approved.</span>
+                </span>
+              </span>
+              {busy && <Loader2 size={14} className="spin" aria-hidden="true" />}
+            </div>
             {quote ? (
               <dl>
                 <div><dt>{quote.plan.name} · {quote.billing_cycle === 'annual' ? 'Annual' : 'Monthly'}</dt><dd>{quote.list_price_formatted}</dd></div>
@@ -225,18 +238,14 @@ export default function PlanStep({ plans, plansReady, onContact, planError, plan
                 <div className="pl-total"><dt>Total {quote.billing_cycle === 'annual' ? 'per year' : 'per month'}</dt><dd>{quote.total_formatted}</dd></div>
                 {quote.billing_cycle === 'annual' && <div><dt>That is about</dt><dd>{money(quote.per_month_total)}/month</dd></div>}
                 {quote.valid_until && <div><dt>Offer valid until</dt><dd>{dateOf(quote.valid_until)}</dd></div>}
-                <div><dt>Includes</dt><dd>{quote.facilities}</dd></div>
+                {/* <div><dt>Includes</dt><dd>{quote.facilities}</dd></div> */}
               </dl>
             ) : (
               <dl>
                 <div><dt>{chosen.name} · {cycle === 'annual' ? 'Annual' : 'Monthly'}</dt><dd>${(cycle === 'annual' ? usdMonthly(chosen) * 10 : usdMonthly(chosen)).toLocaleString()}</dd></div>
-                <div><dt>Includes</dt><dd>{chosen.max_facilities === null ? 'Unlimited facilities' : `Up to ${chosen.max_facilities} ${chosen.max_facilities === 1 ? 'facility' : 'facilities'}`}</dd></div>
+                {/* <div><dt>Includes</dt><dd>{chosen.max_facilities === null ? 'Unlimited facilities' : `Up to ${chosen.max_facilities} ${chosen.max_facilities === 1 ? 'facility' : 'facilities'}`}</dd></div> */}
               </dl>
             )}
-            {quote?.rates && (
-              <p className="pl-fine">Converted at {quote.currency.rate_per_usd.toLocaleString(undefined, { maximumFractionDigits: 4 })} {quote.currency.code} per US dollar, updated {dateOf(quote.rates.updated_at)}. {quote.rates.attribution}.</p>
-            )}
-            <p className="pl-fine">No payment is taken now. An invoice is sent after your application is approved.</p>
           </div>
         </>
       )}

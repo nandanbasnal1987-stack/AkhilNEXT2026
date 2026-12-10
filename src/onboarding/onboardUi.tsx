@@ -29,12 +29,14 @@ interface FieldProps {
   hint?: string;
   ok?: string;
   full?: boolean;
+  /** Extra class on the field wrapper (layout only, e.g. w-span2). */
+  className?: string;
   children: ReactNode;
 }
 
-export function Field({ label, htmlFor, required, error, hint, ok, full, children }: FieldProps) {
+export function Field({ label, htmlFor, required, error, hint, ok, full, className, children }: FieldProps) {
   return (
-    <div className={`o-field${full ? ' full' : ''}${error ? ' invalid' : ''}`} data-invalid={error ? 'true' : undefined}>
+    <div className={`o-field${full ? ' full' : ''}${error ? ' invalid' : ''}${className ? ` ${className}` : ''}`} data-invalid={error ? 'true' : undefined}>
       <label htmlFor={htmlFor}>{label}{required && <><i aria-hidden> *</i><span className="sr-only"> (required)</span></>}</label>
       {children}
       {error ? <small className="err" role="alert" id={`${htmlFor}-msg`}>{error}</small>

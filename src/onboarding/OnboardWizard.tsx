@@ -2,7 +2,7 @@
 
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import type { ChangeEvent, FormEvent, KeyboardEvent as ReactKeyEvent, ReactNode } from 'react';
-import { ArrowLeft, ArrowRight, Check, Copy, Info, Loader2, Mail, X } from 'lucide-react';
+import { ArrowLeft, ArrowRight, Building2, Check, ClipboardCheck, Copy, CreditCard, Info, Loader2, Mail, MapPin, Pencil, Settings2, User, X } from 'lucide-react';
 import { ApiError, api, isMock } from './api/onboarding';
 import type { AvailabilityQuery, BillingCycle, DraftData, Facility, Plan, PlanCode, Quote, SubmitPayload, SubmitResult } from './api/onboarding';
 import { Field, useDebounced } from './onboardUi';
@@ -12,7 +12,8 @@ import { trackEvent } from '@/lib/analytics';
 import PlanStep from './PlanStep';
 import SearchSelect from './SearchSelect';
 import FacilityPicker from './FacilityPicker';
-import { cityError, citiesOf, isIndia, loadCities, loadCountries, loadGeo, lookupPin, phoneError, pinError, stateNames } from './geo';
+import { cityError, citiesOf, contactPhoneError, DEFAULT_DIAL, dialOfIso, isIndia, joinPhone, loadCities, loadCountries, loadGeo, lookupPin, pinError, splitPhone, stateNames } from './geo';
+import PhoneCode from './PhoneCode';
 
 /* ------------------------------------------------------------------ model */
 
@@ -136,7 +137,7 @@ function check(step: StepNo, v: Values, plan: Plan): Errors {
     if (!v.email_id.trim()) e.email_id = 'Enter an email address.';
     else if (!EMAIL_RE.test(v.email_id.trim())) e.email_id = 'Enter a valid email address.';
     if (!v.phone.trim()) e.phone = 'Enter a phone number.';
-    else e.phone = phoneError(v.phone, v.country);
+    else e.phone = contactPhoneError(v.phone);
     req('address', 'Enter the street address.');
     req('city', 'Enter the city.');
     if (!e.city) e.city = cityError(v.city, v.country);
@@ -158,7 +159,7 @@ function check(step: StepNo, v: Values, plan: Plan): Errors {
     else if (v.billing_email.trim() && !EMAIL_RE.test(v.billing_email.trim())) e.billing_email = 'Enter a valid email address.';
     if (must && !v.billing_pincode.trim()) e.billing_pincode = 'Enter the billing PIN / postal code.';
     else if (v.billing_pincode.trim()) e.billing_pincode = pinError(v.billing_pincode, v.billing_state.trim(), v.country);
-    if (v.billing_phone.trim()) e.billing_phone = phoneError(v.billing_phone, v.country);
+    if (v.billing_phone.trim()) e.billing_phone = contactPhoneError(v.billing_phone);
   }
   if (step === 4 && !v.consent) e.consent = 'Please confirm to submit your application.';
   // a passing check leaves `undefined`; callers count keys, so drop them
@@ -256,9 +257,10 @@ export default function OnboardWizard({ variant, initialPlan, onClose, onContact
   const [quote, setQuote] = useState<Quote | null>(null);
   // every country in the world (India first), loaded on demand; the form works with just India until it arrives
   const [countryNames, setCountryNames] = useState<string[]>(['India']);
+  const countryIso = useRef<Record<string, string>>({ India: 'IN' });
   useEffect(() => {
     let live = true;
-    loadCountries().then((all) => { if (live) setCountryNames(all.map((c) => c.name)); }).catch(() => { /* India only */ });
+    loadCountries().then((all) => { if (live) { countryIso.current = Object.fromEntries(all.map((c) => [c.name, c.iso])); setCountryNames(all.map((c) => c.name)); } }).catch(() => { /* India only */ });
     return () => { live = false; };
   }, []);
   const [busy, setBusy] = useState(false);
@@ -287,6 +289,27 @@ export default function OnboardWizard({ variant, initialPlan, onClose, onContact
   const nameD = useDebounced(v.clinic_name.trim(), 600);
   const codeD = useDebounced(v.clinic_code, 600);
   const countryManual = useRef(false); // the applicant chose the country by hand: a PIN code will not switch it
+  // country code of the contact phone (India +91 by default); v.phone keeps the stored form, see joinPhone in geo.ts
+  const [phoneCc, setPhoneCc] = useState({ iso: DEFAULT_DIAL.iso, dial: DEFAULT_DIAL.dial });
+  const ccManual = useRef(false); // the applicant chose the code by hand: changing the country will not switch it
+  /** The number without its code, as shown next to the code picker. */
+  const localOf = (phone: string, cc: { dial: string }) => (cc.dial === DEFAULT_DIAL.dial || !phone.startsWith(cc.dial) ? phone : phone.slice(cc.dial.length).trimStart());
+  const phoneLocal = localOf(v.phone, phoneCc);
+  // billing phone (step 3): same picker; with "same as contact" it is a copy of the contact phone, code included
+  const [billCc, setBillCc] = useState({ iso: DEFAULT_DIAL.iso, dial: DEFAULT_DIAL.dial });
+  const billLocal = localOf(v.billing_phone, billCc);
+  useEffect(() => { if (v.same_as_contact) setBillCc(phoneCc); }, [v.same_as_contact, phoneCc]);
+  // until a code is picked by hand, the code follows the clinic's country (picked, or filled from the PIN code)
+  useEffect(() => {
+    if (ccManual.current) return;
+    const iso = countryIso.current[v.country];
+    if (!iso || iso === phoneCc.iso) return;
+    const next = dialOfIso(iso);
+    if (!next) return;
+    setPhoneCc({ iso, dial: next });
+    setV((p) => ({ ...p, phone: joinPhone(next, phoneLocal) }));
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [v.country, countryNames]);
   const codeBump = useRef(0); // how many times the (hidden) clinic code had to be changed because another clinic already uses it
 
   /* ---- data loading */
@@ -313,6 +336,12 @@ export default function OnboardWizard({ variant, initialPlan, onClose, onContact
         if (!live) return;
         if (d.status !== 'Draft') { store.del(DRAFT_KEY); setDraftId(null); return; }
         const restored = applyDraft(base.current, d.data);
+        // a saved "+<code> <number>" puts its code back in the picker; a saved phone keeps its code even if the country differs
+        const sp = splitPhone(restored.phone);
+        if (sp) { setPhoneCc({ iso: sp.iso, dial: sp.dial }); restored.phone = joinPhone(sp.dial, sp.national); }
+        if (restored.phone.trim()) ccManual.current = true;
+        const sb = splitPhone(restored.billing_phone);
+        if (sb) { setBillCc({ iso: sb.iso, dial: sb.dial }); restored.billing_phone = joinPhone(sb.dial, sb.national); }
         if (initialPlan) restored.plan_code = initialPlan;
         const p = plans.find((x) => x.code === restored.plan_code) ?? plans[0];
         if (p.max_facilities !== null) restored.facilities = restored.facilities.slice(0, p.max_facilities);
@@ -338,7 +367,7 @@ export default function OnboardWizard({ variant, initialPlan, onClose, onContact
   useEffect(() => {
     const q: AvailabilityQuery = { request_id: draftId ?? undefined };
     if (EMAIL_RE.test(emailD)) q.email_id = emailD;
-    if (phoneD && !phoneError(phoneD, v.country)) q.phone = phoneD;
+    if (phoneD && !contactPhoneError(phoneD)) q.phone = phoneD;
     if (nameD) q.tenant_name = nameD;
     if (CODE_RE.test(codeD)) q.clinic_code = codeD;
     if (!q.email_id && !q.phone && !q.tenant_name && !q.clinic_code) { setAvail({}); return; }
@@ -431,6 +460,22 @@ export default function OnboardWizard({ variant, initialPlan, onClose, onContact
     });
     if (serverErrors[k]) setServerErrors((p) => ({ ...p, [k]: undefined }));
     if (k === 'clinic_name' && serverErrors.clinic_code && !codeTouched.current) setServerErrors((p) => ({ ...p, clinic_code: undefined }));
+  };
+  /** The number typed next to the code picker; a pasted international number ("+44 20 ...") moves its code into the picker. */
+  const setPhone = (e: ChangeEvent<HTMLInputElement>) => {
+    const raw = e.target.value.replace(/[^\d\s()+-]/g, '');
+    const sp = raw.trim().startsWith('+') ? splitPhone(raw) : null;
+    if (sp) { ccManual.current = true; setPhoneCc({ iso: sp.iso, dial: sp.dial }); }
+    setV((p) => ({ ...p, phone: sp ? joinPhone(sp.dial, sp.national) : joinPhone(phoneCc.dial, raw) }));
+    if (serverErrors.phone) setServerErrors((p) => ({ ...p, phone: undefined }));
+  };
+  /** Billing phone typed by hand: like setPhone, and it stops copying the contact details (as every billing field does). */
+  const setBillPhone = (e: ChangeEvent<HTMLInputElement>) => {
+    const raw = e.target.value.replace(/[^\d\s()+-]/g, '');
+    const sp = raw.trim().startsWith('+') ? splitPhone(raw) : null;
+    if (sp) setBillCc({ iso: sp.iso, dial: sp.dial });
+    setV((p) => ({ ...p, billing_phone: sp ? joinPhone(sp.dial, sp.national) : joinPhone(billCc.dial, raw), same_as_contact: false }));
+    if (serverErrors.billing_phone) setServerErrors((p) => ({ ...p, billing_phone: undefined }));
   };
   const setCode = (e: ChangeEvent<HTMLInputElement>) => {
     codeTouched.current = true;
@@ -696,7 +741,13 @@ export default function OnboardWizard({ variant, initialPlan, onClose, onContact
     />
   );
 
-  /** State dropdown (all Indian states); keeps a value from an older draft that is not in the list. */
+  /** A value picked in a SearchSelect: same effect as typing it (a billing field picked by hand stops copying the contact address). */
+  const pick = (k: 'state' | 'billing_state' | 'city' | 'billing_city') => (value: string) => {
+    setV((p) => (BILLING_COPIED.includes(k) ? { ...p, [k]: value, same_as_contact: false } : { ...p, [k]: value }));
+    if (serverErrors[k]) setServerErrors((p) => ({ ...p, [k]: undefined }));
+  };
+
+  /** State dropdown (all Indian states), the same searchable dropdown as step 1; keeps a value from an older draft that is not in the list. */
   const stateSelect = (k: 'state' | 'billing_state') => {
     if (!isIndia(v.country)) {
       return input(k, { placeholder: 'State / province / region', autoComplete: k === 'state' ? 'address-level1' : 'off', maxLength: 80 });
@@ -704,20 +755,17 @@ export default function OnboardWizard({ variant, initialPlan, onClose, onContact
     const names = stateNames();
     const options = v[k] && !names.includes(v[k]) ? [v[k], ...names] : names;
     return (
-      <select id={`w-${k}`} value={v[k]} onChange={k === 'billing_state' ? editBilling(k) : set(k)} onBlur={blur(k)} aria-invalid={err(k) ? true : undefined} autoComplete={k === 'state' ? 'address-level1' : 'off'}>
-        <option value="">{options.length ? 'Select state' : 'Loading states…'}</option>
-        {options.map((n) => <option key={n} value={n}>{n}</option>)}
-      </select>
+      <SearchSelect id={`w-${k}`} strict value={v[k]} options={options} placeholder={names.length ? 'Search state' : 'Loading states…'} invalid={!!err(k)} onPick={pick(k)} onBlur={blur(k)} />
     );
   };
 
-  /** City box with suggestions for the chosen state; any real city name may still be typed. */
-  const cityBox = (k: 'city' | 'billing_city', stateKey: 'state' | 'billing_state') => (
-    <>
-      {input(k, { placeholder: isIndia(v.country) ? 'Start typing, e.g. Dehradun' : 'City', autoComplete: k === 'city' ? 'address-level2' : 'off', maxLength: 80, list: isIndia(v.country) ? `w-cities-${k}` : undefined })}
-      <datalist id={`w-cities-${k}`}>{(isIndia(v.country) ? citiesOf(v[stateKey]) : []).map((c) => <option key={c} value={c} />)}</datalist>
-    </>
-  );
+  /** City dropdown with the cities of the chosen state (same searchable dropdown as step 1); a city that is not listed can still be used. */
+  const cityBox = (k: 'city' | 'billing_city', stateKey: 'state' | 'billing_state') => {
+    if (!isIndia(v.country)) return input(k, { placeholder: 'City', autoComplete: k === 'city' ? 'address-level2' : 'off', maxLength: 80 });
+    return (
+      <SearchSelect id={`w-${k}`} value={v[k]} options={citiesOf(v[stateKey])} placeholder={v[stateKey] ? 'Search city' : 'Pick the state first'} invalid={!!err(k)} onPick={pick(k)} onBlur={blur(k)} />
+    );
+  };
 
   const limitHint = !plans.length ? undefined : plan.max_facilities === null
     ? `Unlimited facilities on the ${plan.name} plan.`
@@ -725,37 +773,38 @@ export default function OnboardWizard({ variant, initialPlan, onClose, onContact
 
   const billingNeeded = !!plan.price_monthly;
 
-  const summaryRows = (rows: [string, string][]) => (
-    <dl>{rows.filter(([, val]) => val).map(([label, val]) => <div key={label}><dt>{label}</dt><dd>{val}</dd></div>)}</dl>
+  // step 4 review: one card per step, its values as small label/value tiles; a third item `true` makes the tile wide (long values)
+  // plain <div>s, not <section>/<header>: the site's global CSS makes every <section> a padded flex row and pins every <header> to the top (position: fixed)
+  const summaryRows = (rows: [string, ReactNode, boolean?][]) => (
+    <dl>{rows.filter(([, val]) => val !== '' && val !== null && val !== undefined).map(([label, val, wide]) => <div key={label} className={wide ? 'w-wide' : undefined}><dt>{label}</dt><dd>{val}</dd></div>)}</dl>
   );
-  const sumCard = (n: StepNo, rows: [string, string][]) => (
-    <section className="w-sum" key={n}>
-      <header><h3>{TITLES[n - 1]}</h3><button type="button" className="w-edit" onClick={() => goTo(n)}>Edit</button></header>
-      {summaryRows(rows)}
-    </section>
-  );
+  const SUM_ICONS = [Building2, User, CreditCard];
+  const sumCard = (n: 1 | 2 | 3, rows: [string, ReactNode, boolean?][]) => {
+    const Icon = SUM_ICONS[n - 1];
+    return (
+      <div className="w-sum" role="group" key={n} aria-labelledby={`w-sum-${n}`}>
+        <div className="w-sum-h">
+          <span className="w-sum-ic" aria-hidden="true"><Icon size={15} /></span>
+          <h3 id={`w-sum-${n}`}>{TITLES[n - 1]}</h3>
+          <button type="button" className="w-edit" aria-label={`Edit ${TITLES[n - 1]}`} onClick={() => goTo(n)}><Pencil size={12} aria-hidden="true" /> Edit</button>
+        </div>
+        {summaryRows(rows)}
+      </div>
+    );
+  };
 
   const body = () => {
     if (step === 1) {
       return (
         <>
-          <div className="w-fields">
+          {/* step 1 fits the modal without scrolling: Clinic Name | Clinic Type on one row, the facility card below (styles: .w-compact, .fp in onboarding.css) */}
+          <div className="w-fields w-grid w-compact">
             <Field label="Clinic Name" htmlFor="w-clinic_name" required error={err('clinic_name')} ok={okMsg('clinic_name', avail.name, nameD, v.clinic_name.trim())}>
               {input('clinic_name', { placeholder: 'Enter clinic name', autoComplete: 'organization' })}
             </Field>
             {/* <Field label="Clinic Code" htmlFor="w-clinic_code" required error={err('clinic_code')} hint="3–10 letters or digits. Suggested from the clinic name; you can change it." ok={okMsg('clinic_code', avail.code, codeD, v.clinic_code)}>
               {input('clinic_code', { placeholder: 'Enter clinic code', maxLength: 10 })}
             </Field> */}
-            <Field label="Facilities" htmlFor="w-facilities" required error={err('facilities')} hint={planChosen ? limitHint : undefined}>
-              <FacilityPicker
-                id="w-facilities"
-                selected={v.facilities}
-                max={planChosen ? plan.max_facilities : null}
-                country={v.country}
-                invalid={!!err('facilities')}
-                onChange={(update) => { setV((p) => ({ ...p, facilities: update(p.facilities) })); if (serverErrors.facilities) setServerErrors((p) => ({ ...p, facilities: undefined })); }}
-              />
-            </Field>
             <Field label="Clinic Type" htmlFor="w-clinic_type" required error={err('clinic_type')}>
               <SearchSelect
                 id="w-clinic_type"
@@ -768,6 +817,17 @@ export default function OnboardWizard({ variant, initialPlan, onClose, onContact
                 onBlur={() => setTouched((p) => ({ ...p, clinic_type: true }))}
               />
             </Field>
+            {/* once facilities are listed, the "1 of 5 added" counter carries the plan limit, so the hint line is dropped */}
+            <Field label="Facilities" htmlFor="w-facilities" required full error={err('facilities')} hint={planChosen && !v.facilities.length ? limitHint : undefined}>
+              <FacilityPicker
+                id="w-facilities"
+                selected={v.facilities}
+                max={planChosen ? plan.max_facilities : null}
+                country={v.country}
+                invalid={!!err('facilities')}
+                onChange={(update) => { setV((p) => ({ ...p, facilities: update(p.facilities) })); if (serverErrors.facilities) setServerErrors((p) => ({ ...p, facilities: undefined })); }}
+              />
+            </Field>
           </div>
         </>
       );
@@ -776,15 +836,34 @@ export default function OnboardWizard({ variant, initialPlan, onClose, onContact
     if (step === 2) {
       return (
         <>
-          <div className="w-fields w-grid">
+          {/* step 2 fits the modal without scrolling, same field size as step 1: 4 rows of 3 columns
+              (contact | email | phone, country | state | city, PIN | address x2, registration | notes | doctor) */}
+          <div className="w-fields w-grid3 w-compact">
             <Field label="Contact Person" htmlFor="w-contact_person" required error={err('contact_person')}>
               {input('contact_person', { placeholder: 'e.g. Dr. Asha Rawat', autoComplete: 'name' })}
             </Field>
             <Field label="Email" htmlFor="w-email_id" required error={err('email_id')} ok={okMsg('email_id', avail.email, emailD, v.email_id.trim())}>
-              {input('email_id', { type: 'email', placeholder: 'e.g. admin@yourclinic.in', autoComplete: 'email', inputMode: 'email' })}
+              {input('email_id', { type: 'email', placeholder: 'e.g. admin@clinic.in', autoComplete: 'email', inputMode: 'email' })}
             </Field>
             <Field label="Phone" htmlFor="w-phone" required error={err('phone')} ok={okMsg('phone', avail.phone, phoneD, v.phone.trim())}>
-              {input('phone', { type: 'tel', placeholder: isIndia(v.country) ? 'e.g. 98765 43210' : 'e.g. +1 415 555 0100', autoComplete: 'tel', inputMode: 'tel', maxLength: 20 })}
+              {/* country code (searchable, India +91 by default) + the number; a pasted "+44 ..." moves its code into the picker */}
+              <div className="w-tel">
+                <PhoneCode id="w-phone" iso={phoneCc.iso} dial={phoneCc.dial} invalid={!!err('phone')}
+                  onPick={(c) => { ccManual.current = true; setPhoneCc({ iso: c.iso, dial: c.dial }); setV((p) => ({ ...p, phone: joinPhone(c.dial, phoneLocal) })); if (serverErrors.phone) setServerErrors((p) => ({ ...p, phone: undefined })); }} />
+                <input
+                  id="w-phone"
+                  value={phoneLocal}
+                  onChange={setPhone}
+                  onBlur={blur('phone')}
+                  aria-invalid={err('phone') ? true : undefined}
+                  aria-describedby={err('phone') ? 'w-phone-msg' : undefined}
+                  type="tel"
+                  placeholder={phoneCc.dial === DEFAULT_DIAL.dial ? 'e.g. 98765 43210' : 'Phone number'}
+                  maxLength={18}
+                  autoComplete="tel-national"
+                  inputMode="tel"
+                />
+              </div>
             </Field>
             <Field label="Country" htmlFor="w-country" required>
               <SearchSelect
@@ -796,33 +875,39 @@ export default function OnboardWizard({ variant, initialPlan, onClose, onContact
                 onPick={(c) => { countryManual.current = true; setV((p) => ({ ...p, country: c })); }}
               />
             </Field>
-            <Field label="Registration / ID Number" htmlFor="w-clinic_registration_id" required error={err('clinic_registration_id')}>
-              {input('clinic_registration_id', { placeholder: 'e.g. your clinic registration number', maxLength: 60 })}
-            </Field>
-            <Field label="Street Address" htmlFor="w-address" required full error={err('address')}>
-              {input('address', { placeholder: 'e.g. 12, Rajpur Road, Near Clock Tower', autoComplete: 'street-address', maxLength: 250 })}
-            </Field>
             <Field label="State" htmlFor="w-state" required error={err('state')}>{stateSelect('state')}</Field>
             <Field label="City" htmlFor="w-city" required error={err('city')}>{cityBox('city', 'state')}</Field>
             <Field label="PIN / Postal Code" htmlFor="w-pincode" required error={err('pincode')}>
               {input('pincode', isIndia(v.country) ? { placeholder: 'e.g. 248001', autoComplete: 'postal-code', inputMode: 'numeric', maxLength: 6 } : { placeholder: 'Postal / ZIP code', autoComplete: 'postal-code', maxLength: 10 })}
             </Field>
-            <Field label="Additional Information (optional)" htmlFor="w-additional_info" full>
-              <textarea id="w-additional_info" rows={3} maxLength={1000} placeholder="Anything else we should know?" value={v.additional_info} onChange={set('additional_info')} />
+            <Field label="Street Address" htmlFor="w-address" required className="w-span2" error={err('address')}>
+              {input('address', { placeholder: 'e.g. 12, Rajpur Road, Near Clock Tower', autoComplete: 'street-address', maxLength: 250 })}
             </Field>
+            <Field label="Registration / ID No." htmlFor="w-clinic_registration_id" required error={err('clinic_registration_id')}>
+              {input('clinic_registration_id', { placeholder: 'e.g. CL/2024/1234', maxLength: 60 })}
+            </Field>
+            <Field label="Additional Info" htmlFor="w-additional_info">
+              <textarea id="w-additional_info" rows={1} maxLength={1000} placeholder="Optional" value={v.additional_info} onChange={set('additional_info')} />
+            </Field>
+            {/* the explanation moved into a tooltip (and the screen-reader description) so the step needs no extra row */}
+            <div className="w-doc">
+              <span className="w-doc-label" aria-hidden="true">Doctor Role</span>
+              <label className="w-doc-box" title="You sign in as Clinics Admin. With this ticked you also get the Doctor role and a doctor profile, and you choose which role to use when you sign in.">
+                <input type="checkbox" checked={v.contact_is_doctor} aria-describedby="w-doc-note" onChange={(e) => setV((p) => ({ ...p, contact_is_doctor: e.target.checked }))} />
+                <span>I also see patients as a doctor</span>
+                <Info size={14} aria-hidden="true" />
+              </label>
+              <span id="w-doc-note" className="sr-only">You sign in as Clinics Admin. With this ticked you also get the Doctor role and a doctor profile, and you choose which role to use when you sign in.</span>
+            </div>
           </div>
-          <label className="o-check">
-            <input type="checkbox" checked={v.contact_is_doctor} onChange={(e) => setV((p) => ({ ...p, contact_is_doctor: e.target.checked }))} />
-            <span>I will also see patients as a doctor</span>
-          </label>
-          <p className="o-note">You sign in as Clinics Admin. With this ticked you also get the Doctor role and a doctor profile, and you choose which role to use when you sign in.</p>
         </>
       );
     }
 
     if (step === 3) {
+      // same compact look as steps 1-2: coupon and Contact us left of the price summary, billing fields 3 per row
       return (
-        <>
+        <div className="w-s3">
           <PlanStep
             plans={plans}
             plansReady={plansReady}
@@ -846,15 +931,17 @@ export default function OnboardWizard({ variant, initialPlan, onClose, onContact
             onQuote={setQuote}
           />
 
-          <label className="o-check">
-            <input type="checkbox" checked={v.same_as_contact} onChange={(e) => setV((p) => ({ ...p, same_as_contact: e.target.checked }))} />
-            <span>Same as contact details</span>
-          </label>
-          {v.same_as_contact && (
-            <p className="o-note">These are copied from your contact details in step 2. Start typing in any field to use different billing details.</p>
-          )}
+          <div className="w-same">
+            <label className="o-check">
+              <input type="checkbox" checked={v.same_as_contact} onChange={(e) => setV((p) => ({ ...p, same_as_contact: e.target.checked }))} />
+              <span>Same as contact details</span>
+            </label>
+            {v.same_as_contact && (
+              <p className="o-note">These are copied from your contact details in step 2. Start typing in any field to use different billing details.</p>
+            )}
+          </div>
 
-          <div className="w-fields w-grid">
+          <div className="w-fields w-grid3 w-compact">
             <Field label="Billing Contact Name" htmlFor="w-billing_name" required={billingNeeded} error={err('billing_name')}>
               {input('billing_name', { placeholder: 'e.g. Accounts team or Dr. Asha Rawat', autoComplete: 'off' })}
             </Field>
@@ -862,51 +949,76 @@ export default function OnboardWizard({ variant, initialPlan, onClose, onContact
               {input('billing_email', { type: 'email', placeholder: 'e.g. accounts@yourclinic.in', autoComplete: 'off', inputMode: 'email' })}
             </Field>
             <Field label="Billing Phone" htmlFor="w-billing_phone" error={err('billing_phone')}>
-              {input('billing_phone', { type: 'tel', placeholder: 'e.g. 98765 43210', autoComplete: 'off', inputMode: 'tel', maxLength: 20 })}
+              {/* same country code picker as the contact phone on step 2 */}
+              <div className="w-tel">
+                <PhoneCode id="w-billing_phone" iso={billCc.iso} dial={billCc.dial} invalid={!!err('billing_phone')}
+                  onPick={(c) => { setBillCc({ iso: c.iso, dial: c.dial }); setV((p) => ({ ...p, billing_phone: joinPhone(c.dial, billLocal), same_as_contact: false })); if (serverErrors.billing_phone) setServerErrors((p) => ({ ...p, billing_phone: undefined })); }} />
+                <input
+                  id="w-billing_phone"
+                  value={billLocal}
+                  onChange={setBillPhone}
+                  onBlur={blur('billing_phone')}
+                  aria-invalid={err('billing_phone') ? true : undefined}
+                  aria-describedby={err('billing_phone') ? 'w-billing_phone-msg' : undefined}
+                  type="tel"
+                  placeholder={billCc.dial === DEFAULT_DIAL.dial ? 'e.g. 98765 43210' : 'Phone number'}
+                  maxLength={18}
+                  autoComplete="off"
+                  inputMode="tel"
+                />
+              </div>
+            </Field>
+            <Field label="Billing Address" htmlFor="w-billing_address" required={billingNeeded} className="w-span2" error={err('billing_address')}>
+              {input('billing_address', { placeholder: 'e.g. 12, Rajpur Road, Near Clock Tower', maxLength: 250, autoComplete: 'off' })}
             </Field>
             <Field label="GST / VAT / Tax ID (optional)" htmlFor="w-tax_id">
               {input('tax_id', { placeholder: 'e.g. 22AAAAA0000A1Z5', maxLength: 40, autoComplete: 'off' })}
-            </Field>
-            <Field label="Billing Address" htmlFor="w-billing_address" required={billingNeeded} full error={err('billing_address')}>
-              {input('billing_address', { placeholder: 'e.g. 12, Rajpur Road, Near Clock Tower', maxLength: 250, autoComplete: 'off' })}
             </Field>
             <Field label="State" htmlFor="w-billing_state" required={billingNeeded} error={err('billing_state')}>{stateSelect('billing_state')}</Field>
             <Field label="City" htmlFor="w-billing_city" required={billingNeeded} error={err('billing_city')}>{cityBox('billing_city', 'billing_state')}</Field>
             <Field label="PIN / Postal Code" htmlFor="w-billing_pincode" required={billingNeeded} error={err('billing_pincode')}>{input('billing_pincode', { placeholder: 'e.g. 248001', inputMode: 'numeric', maxLength: 6, autoComplete: 'off' })}</Field>
           </div>
-          <p className="w-note"><Info size={14} /> No payment is taken now. An invoice is sent after your application is approved.</p>
-        </>
+          {/* a paid plan already says this in the price summary */}
+          {!billingNeeded && <p className="w-note"><Info size={14} /> No payment is taken now. An invoice is sent after your application is approved.</p>}
+        </div>
       );
     }
 
     return (
-      <>
+      <div className="w-s4">
         {sumCard(1, [
-          ['Clinic name', v.clinic_name.trim()], ['Clinic code', v.clinic_code], ['Clinic type', v.clinic_type],
-          ['Facilities', v.facilities.map((f) => [f.facility_name, [f.address?.address_line_1, f.address?.city, f.address?.state, f.address?.pincode].filter(Boolean).join(', ')].filter(Boolean).join(' - ')).join('; ')],
+          ['Clinic name', v.clinic_name.trim()], ['Clinic type', v.clinic_type], ['Clinic code', v.clinic_code],
+          ['Facilities', v.facilities.length ? (
+            <span className="w-chips">
+              {v.facilities.map((f, i) => {
+                const line = [f.address?.address_line_1, f.address?.city, f.address?.state, f.address?.pincode].filter(Boolean).join(', ');
+                return <span key={`${f.facility_name}-${i}`} className="w-chip"><MapPin size={12} aria-hidden="true" /><b>{f.facility_name}</b>{line && <small>{line}</small>}</span>;
+              })}
+            </span>
+          ) : '', true],
         ])}
         {sumCard(2, [
-          ['Contact person', v.contact_person.trim()], ['Also a doctor', v.contact_is_doctor ? 'Yes' : 'No'], ['Email', v.email_id.trim()], ['Phone', v.phone.trim()],
-          ['Country', v.country], ['Address', [v.address, v.city, v.state, v.pincode].map((x) => x.trim()).filter(Boolean).join(', ')],
-          ['Registration / ID', v.clinic_registration_id.trim()], ['Additional info', v.additional_info.trim()],
+          ['Contact person', v.contact_person.trim()], ['Email', v.email_id.trim(), true], ['Phone', v.phone.trim() && (v.phone.trim().startsWith('+') ? v.phone.trim() : `${DEFAULT_DIAL.dial} ${v.phone.trim()}`)], ['Also a doctor', v.contact_is_doctor ? 'Yes' : 'No'],
+          ['Address', [v.address, v.city, v.state, v.pincode].map((x) => x.trim()).filter(Boolean).join(', '), true], ['Country', v.country],
+          ['Registration / ID', v.clinic_registration_id.trim()], ['Additional info', v.additional_info.trim(), true],
         ])}
         {sumCard(3, [
-          ['Plan', quote && quote.plan.code === plan.code && plan.price_monthly ? `${plan.name} · ${v.billing_cycle === 'annual' ? 'Annual' : 'Monthly'} · ${quote.total_formatted}` : `${plan.name} · ${planPrice(plan, plan.price_monthly ? v.billing_cycle : 'monthly')}`],
+          ['Plan', quote && quote.plan.code === plan.code && plan.price_monthly ? `${plan.name} · ${v.billing_cycle === 'annual' ? 'Annual' : 'Monthly'} · ${quote.total_formatted}` : `${plan.name} · ${planPrice(plan, plan.price_monthly ? v.billing_cycle : 'monthly')}`, true],
           ['Offer', quote?.offers_applied.filter((o) => o.kind === 'festive').map((o) => o.label).join(', ') ?? ''],
           ['Coupon', quote?.offers_applied.find((o) => o.kind === 'coupon')?.code ?? ''],
           ['Billing contact', v.same_as_contact ? 'Same as contact details' : v.billing_name.trim()],
           ['Billing email', v.same_as_contact ? '' : v.billing_email.trim()],
-          ['Billing phone', v.same_as_contact ? '' : v.billing_phone.trim()],
-          ['Billing address', v.same_as_contact ? '' : [v.billing_address, v.billing_city, v.billing_state, v.billing_pincode].map((x) => x.trim()).filter(Boolean).join(', ')],
+          ['Billing phone', v.same_as_contact || !v.billing_phone.trim() ? '' : v.billing_phone.trim().startsWith('+') ? v.billing_phone.trim() : `${DEFAULT_DIAL.dial} ${v.billing_phone.trim()}`],
+          ['Billing address', v.same_as_contact ? '' : [v.billing_address, v.billing_city, v.billing_state, v.billing_pincode].map((x) => x.trim()).filter(Boolean).join(', '), true],
           ['Tax ID', v.tax_id.trim()],
         ])}
-        <label className={`o-check${err('consent') ? ' invalid' : ''}`} data-invalid={err('consent') ? 'true' : undefined}>
+        <label className={`o-check w-consent${err('consent') ? ' invalid' : ''}`} data-invalid={err('consent') ? 'true' : undefined}>
           <input type="checkbox" checked={v.consent} onChange={(e) => { setV((p) => ({ ...p, consent: e.target.checked })); setServerErrors((p) => ({ ...p, consent: undefined })); }} onBlur={blur('consent')} />
           <span>I confirm the information is correct and agree to the terms</span>
         </label>
         {err('consent') && <small className="err w-consent-err" role="alert">{err('consent')}</small>}
         <p className="w-note"><Info size={14} /> No payment is taken now. An invoice is sent after your application is approved.</p>
-      </>
+      </div>
     );
   };
 
@@ -949,44 +1061,44 @@ export default function OnboardWizard({ variant, initialPlan, onClose, onContact
   let content: ReactNode;
   if (done) {
     content = (
+      // plain <div>s, not <section>: the site's global CSS gives every <section> 64px of padding and display: flex
       <div className="w-ok">
-        <span className="w-ok-icon"><Check size={30} /></span>
-        <h3>Request Submitted Successfully!</h3>
-        <p className="w-ok-sub">Your clinic onboarding request has been received.</p>
+        <div className="w-ok-hero">
+          <span className="w-ok-icon"><Check size={26} /></span>
+          <h3>Request Submitted Successfully!</h3>
+          <p className="w-ok-sub">
+            Thanks, <span className="text-uppercase">{v.contact_person.trim() || 'there'}</span>. Your clinic onboarding request has been received and a confirmation was sent to <b>{v.email_id.trim()}</b>.
+          </p>
+        </div>
 
-        <section className="w-ok-sec">
-          <h4>Request Details</h4>
-          <div className="w-ok-ref">
+        <div className="w-ok-ref">
+          <div className="w-ok-refmain">
             <small>Reference number</small>
-            <div className="w-ok-refrow">
-              <strong>{done.reference_number}</strong>
-              <button
-                type="button"
-                className="ob-btn ob-btn-soft ob-btn-sm"
-                onClick={() => { void navigator.clipboard?.writeText(done.reference_number).then(() => { setCopied(true); setTimeout(() => setCopied(false), 1500); }).catch(() => undefined); }}
-              >
-                {copied ? <Check size={14} /> : <Copy size={14} />} {copied ? 'Copied' : 'Copy'}
-              </button>
-            </div>
+            <strong>{done.reference_number}</strong>
             <span className="w-reqid">Request ID: <code>{done.request_id}</code></span>
           </div>
-        </section>
+          <button
+            type="button"
+            className={`w-ok-copy${copied ? ' on' : ''}`}
+            onClick={() => { void navigator.clipboard?.writeText(done.reference_number).then(() => { setCopied(true); setTimeout(() => setCopied(false), 1500); }).catch(() => undefined); }}
+          >
+            {copied ? <Check size={14} /> : <Copy size={14} />} {copied ? 'Copied' : 'Copy'}
+          </button>
+        </div>
 
-        <section className="w-ok-sec">
-          <h4>What&apos;s Next?</h4>
-          <p>Thanks, <span className='text-uppercase'> {v.contact_person.trim() || 'there'}</span>. Your request has been submitted successfully and a confirmation was sent to <b>{v.email_id.trim()}</b>.</p>
+        <div className="w-ok-sec">
+          <h4>What&apos;s next?</h4>
           <ol className="w-ok-steps">
-            <li>Your application will be reviewed by our administration team.</li>
-            <li>Your clinic environment and configuration will be prepared.</li>
-            <li>Once setup is complete, your login credentials will be sent to your registered email address.</li>
+            <li><span className="w-ok-num">1</span><ClipboardCheck size={18} aria-hidden="true" /><p>Your application will be reviewed by our administration team.</p></li>
+            <li><span className="w-ok-num">2</span><Settings2 size={18} aria-hidden="true" /><p>Your clinic environment and configuration will be prepared.</p></li>
+            <li><span className="w-ok-num">3</span><Mail size={18} aria-hidden="true" /><p>Once setup is complete, your login credentials will be sent to your registered email address.</p></li>
           </ol>
-          <p className="w-ok-mail"><Mail size={16} /> You will receive your credentials soon via email.</p>
-        </section>
+        </div>
 
-        <section className="w-ok-sec">
+        <div className="w-ok-sec">
           <h4>Live progress</h4>
           <ProgressTracker requestId={done.request_id} initial={done.status} />
-        </section>
+        </div>
 
         <p className="w-ok-foot">Keep your reference number. Please check your inbox and spam folder for further updates.</p>
         <div className="row o-center">
@@ -1013,7 +1125,7 @@ export default function OnboardWizard({ variant, initialPlan, onClose, onContact
           <button type="submit" className="ob-btn ob-btn-primary" disabled={busy}>
             {busy
               ? <><Loader2 size={16} className="spin" /> {step < 4 ? 'Saving…' : 'Submitting…'}</>
-              : step < 4 ? <>Next </> : <>Submit application <ArrowRight size={16} /></>}
+              : step < 4 ? <>Next <ArrowRight size={16} /></> : <>Submit application <ArrowRight size={16} /></>}
           </button>
         </div>
       </form>
