@@ -777,6 +777,21 @@
 .ob-root .w-tel-list .w-pp-name b { font-weight: 500; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .ob-root .w-tel-list .w-pp-name { min-width: 0; }
 @media (prefers-reduced-motion: reduce) { .ob-root .w-tel-pop { animation: none; } }
+/* Contact us dialog (ContactDialog.tsx): compact fields, 2 per row; the message box sits beside phone / organisation / facilities and
+   the grid fills the body, so no empty band is left above the footer; one column on phones; the thank-you screen is centred */
+.ob-root .c-body { grid-template-rows: 1fr; align-content: stretch; }
+.ob-root .c-grid {
+  grid-template-columns: repeat(2, minmax(0, 1fr)); align-content: space-between;
+  grid-template-areas: 'name email' 'phone msg' 'org msg' 'fac msg';
+}
+.ob-root .c-a-name { grid-area: name; } .ob-root .c-a-email { grid-area: email; } .ob-root .c-a-phone { grid-area: phone; }
+.ob-root .c-a-org { grid-area: org; } .ob-root .c-a-fac { grid-area: fac; } .ob-root .c-msg { grid-area: msg; }
+.ob-root .c-msg { grid-template-rows: auto minmax(0, 1fr); align-content: stretch; }
+.ob-root .w-compact .c-msg textarea { height: 100%; min-height: 7.5rem; resize: none; }
+@media (max-width: 560px) {
+  .ob-root .c-grid { grid-template-columns: 1fr; grid-template-areas: 'name' 'email' 'phone' 'org' 'fac' 'msg'; }
+}
+.ob-root .c-ok { align-content: center; }
 /* "I will also see patients as a doctor": a box the height of an input, the explanation in its tooltip */
 .ob-root .w-doc { display: grid; gap: 0.25rem; align-content: start; min-width: 0; }
 .ob-root .w-doc-box { display: flex; align-items: center; gap: 0.5rem; height: 2.55rem; padding: 0 0.7rem; border-radius: 0.4rem; border: 1px solid var(--border); background: color-mix(in srgb, var(--bg) 70%, transparent); cursor: pointer; font-size: 0.78rem; line-height: 1.2; }
