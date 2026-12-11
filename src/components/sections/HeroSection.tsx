@@ -49,7 +49,11 @@ export default function HeroSection() {
         <div className="shade"></div>
         <div className="copy">
           <h2 className="mb-2">
-            AUGASTAM<span>Clinic</span>
+           <img
+                src={logo}
+                className="product-image ml-5 m-2"
+                alt="Augastam"
+              /> <span>Clinic</span>
           </h2>
           <h1 className="in" style={{ "--d": "1" } as CSSProperties}>
             AI-powered Clinic Management Software

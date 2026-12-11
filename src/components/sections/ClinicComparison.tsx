@@ -64,7 +64,7 @@ const audienceData = [
     bestFor: "Multilingual patients",
     highlights: [
       "80+ languages",
-      "GDPR and CCPA-ready registration",
+      //"GDPR and CCPA-ready registration",
     ],
   },
 ];
