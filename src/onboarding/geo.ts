@@ -6,7 +6,8 @@
  *  - PIN <-> state: pincodes-india (every district has a first/last PIN; a valid PIN always falls inside the range of its district)
  * Until the data is loaded the helpers only check the format and never reject a value they cannot judge.
  */
-import { parsePhoneNumberFromString } from 'libphonenumber-js/min';
+import { getCountries, getCountryCallingCode, parsePhoneNumberFromString } from 'libphonenumber-js/min';
+import type { CountryCode } from 'libphonenumber-js/min';
 
 export const PIN_RE_IN = /^[1-9][0-9]{5}$/;
 export const CITY_RE = /^[A-Za-z][A-Za-z .'()-]{1,79}$/;
@@ -202,4 +203,101 @@ export function phoneError(phone: string, country = 'India'): string | undefined
   }
   const parsed = parsePhoneNumberFromString(phone.trim(), 'IN');
   return parsed?.isValid() ? undefined : 'Enter a valid phone number, for example 98765 43210 or +91 98765 43210.';
+}
+
+/* ---- country code of the contact phone (step 2) ---- */
+
+/** A country's telephone code, as offered by the code picker next to the phone field. */
+export interface DialCode { iso: string; name: string; dial: string }
+export const DEFAULT_DIAL: DialCode = { iso: 'IN', name: 'India', dial: '+91' };
+
+/** Free country-code list (no key; CORS open). libphonenumber-js corrects its codes and is the offline fallback. */
+const DIAL_API = 'https://countriesnow.space/api/v0.1/countries/codes';
+const DIAL_CACHE = 'ob-dial-codes-v1';
+const DIAL_TTL = 7 * 24 * 3600 * 1000;
+
+function regionName(iso: string): string {
+  try { return new Intl.DisplayNames(['en'], { type: 'region' }).of(iso) ?? ''; } catch { return ''; }
+}
+
+/** libphonenumber's code when it knows the country (the API lists some area codes such as "+1 684", and "+379" for the Vatican). */
+function dialOf(iso: string, fallback = ''): string {
+  try { return '+' + getCountryCallingCode(iso as CountryCode); } catch { return fallback.replace(/\s+/g, ''); }
+}
+
+/** The main country of a code several countries share (libphonenumber's first country for it): "+1" is the US, not Antigua. */
+const MAIN_OF_DIAL: Record<string, string> = { '+1': 'US', '+7': 'RU', '+39': 'IT', '+44': 'GB', '+47': 'NO', '+61': 'AU', '+212': 'MA', '+262': 'RE', '+290': 'SH', '+358': 'FI', '+590': 'GP', '+599': 'CW' };
+export const isMainOfDial = (c: DialCode): boolean => (MAIN_OF_DIAL[c.dial] ?? c.iso) === c.iso;
+
+/** "+91" for "IN"; '' when the country has no known code. */
+export const dialOfIso = (iso: string): string => dialOf(iso);
+
+/** India first, then by name; one row per country. */
+function sortDial(list: DialCode[]): DialCode[] {
+  const seen = new Set<string>();
+  const rows = list.filter((c) => c.dial && !seen.has(c.iso) && seen.add(c.iso));
+  return [...rows.filter((c) => c.iso === 'IN'), ...rows.filter((c) => c.iso !== 'IN').sort((a, b) => a.name.localeCompare(b.name))];
+}
+
+let dialP: Promise<DialCode[]> | null = null;
+
+/** Every country's telephone code: from the API (kept for a week in localStorage), or built in when the API cannot be reached. */
+export function loadDialCodes(): Promise<DialCode[]> {
+  dialP ??= (async () => {
+    try {
+      const c = JSON.parse(localStorage.getItem(DIAL_CACHE) || 'null');
+      if (c && Date.now() - c.at < DIAL_TTL && Array.isArray(c.list) && c.list.length > 100) return c.list as DialCode[];
+    } catch { /* no cache */ }
+    try {
+      const ctl = new AbortController();
+      const t = setTimeout(() => ctl.abort(), 8000);
+      const body = await fetch(DIAL_API, { signal: ctl.signal }).then((r) => r.json()).finally(() => clearTimeout(t));
+      const rows: { code?: unknown; name?: unknown; dial_code?: unknown }[] = Array.isArray(body?.data) ? body.data : [];
+      const list = sortDial(rows
+        .filter((r) => typeof r.code === 'string' && /^[A-Z]{2}$/.test(r.code) && typeof r.dial_code === 'string' && /^\+\d/.test(r.dial_code))
+        .map((r) => ({ iso: r.code as string, name: regionName(r.code as string) || String(r.name), dial: dialOf(r.code as string, r.dial_code as string) })));
+      if (list.length > 100) {
+        try { localStorage.setItem(DIAL_CACHE, JSON.stringify({ at: Date.now(), list })); } catch { /* private mode */ }
+        return list;
+      }
+    } catch { /* offline list below */ }
+    return sortDial(getCountries().map((iso) => ({ iso, name: regionName(iso) || iso, dial: dialOf(iso) })));
+  })();
+  return dialP;
+}
+
+/**
+ * The contact phone is stored as before: an Indian number without its code ("98765 43210"), any other as "+<code> <number>".
+ * splitPhone / joinPhone convert between that and the picker's code + the typed number.
+ */
+export function splitPhone(phone: string): { iso: string; dial: string; national: string } | null {
+  const t = phone.trim();
+  if (!t.startsWith('+')) return null;
+  const p = parsePhoneNumberFromString(t);
+  if (!p) return null;
+  const dial = '+' + p.countryCallingCode;
+  const iso = p.country ?? MAIN_OF_DIAL[dial] ?? getCountries().find((c) => dialOf(c) === dial) ?? '';
+  return { iso, dial, national: p.nationalNumber };
+}
+
+export function joinPhone(dial: string, national: string): string {
+  const n = national.trim() ? national : '';
+  if (n.trim().startsWith('+')) return n; // an international number being typed; its code moves into the picker once it parses
+  if (dial === DEFAULT_DIAL.dial) return indianDigits(n);
+  return n ? `${dial} ${n}` : '';
+}
+
+/** India (+91): digits only, at most 10; a pasted leading 0 or 91 is dropped ("09876543210", "919876543210"). */
+function indianDigits(raw: string): string {
+  let d = raw.replace(/\D/g, '');
+  if (d.length > 10 && d.startsWith('0')) d = d.replace(/^0+/, '');
+  if (d.length > 10 && d.startsWith('91')) d = d.slice(2);
+  return d.slice(0, 10);
+}
+
+/** The contact phone: Indian rules without a code, otherwise a valid number for the chosen code. */
+export function contactPhoneError(phone: string): string | undefined {
+  const t = phone.trim();
+  if (!t.startsWith('+')) return phoneError(t, 'India');
+  return phoneError(t, 'Other') ? 'Enter a valid phone number for the selected country code.' : undefined;
 }

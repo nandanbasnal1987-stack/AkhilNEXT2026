@@ -32,7 +32,7 @@ export default function PricingSection() {
               </small>
             </div>
             <p className="d">
-              Perfect for small and mid size Clinics
+          Perfect for small and mid size Clinics
             </p>
             <ul>
               <li style={{ "--i": "0" } as CSSProperties}>

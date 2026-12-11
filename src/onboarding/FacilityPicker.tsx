@@ -2,7 +2,7 @@
 
 import { useEffect, useMemo, useState } from 'react';
 import type { KeyboardEvent } from 'react';
-import { Building2, MapPin, Plus, Trash2 } from 'lucide-react';
+import { MapPin, Plus, Trash2 } from 'lucide-react';
 import type { Facility } from './api/onboarding';
 import { Field } from './onboardUi';
 import SearchSelect from './SearchSelect';
@@ -87,20 +87,28 @@ export default function FacilityPicker({ id, selected, max, country, invalid, on
 
   return (
     <div className="fp">
+      {/* sits on the "Facilities" label line (positioned in CSS), so it takes no height of its own */}
+      <span className="fp-count" aria-live="polite">{max === null ? `${selected.length} added` : `${selected.length} of ${max} added`}</span>
       {full ? (
         <p className="fp-full">You have added the {max} {max === 1 ? 'facility' : 'facilities'} your plan includes. Remove one to add another, or choose a bigger plan on the billing step.</p>
       ) : (
         <div className="fp-form">
-          <div className="fp-head"><Building2 size={16} aria-hidden="true" /> Add a facility <span>{max === null ? `${selected.length} added` : `${selected.length} of ${max}`}</span></div>
-          <div className="w-fields w-grid">
-            <Field label="Facility name" htmlFor={id} required full>
-              <input id={id} value={name} maxLength={80} placeholder="e.g. Sunrise Clinic, Sector 14" autoComplete="off" aria-invalid={invalid ? true : undefined}
+          {/* two compact rows so step 1 fits the modal without scrolling; a PIN fills country, state and city of row 2 */}
+          <div className="fp-row fp-row-a">
+            <Field label="Facility name" htmlFor={id} required>
+              <input id={id} value={name} maxLength={80} placeholder="e.g. Sunrise Clinic" autoComplete="off" aria-invalid={invalid ? true : undefined}
                 onChange={(e) => { setName(e.target.value); clearMsg(); }} onKeyDown={onEnter} />
             </Field>
-            <Field label="Address" htmlFor={`${id}-addr`} required full>
-              <input id={`${id}-addr`} value={addr} maxLength={200} placeholder="e.g. 12, Rajpur Road, Near Clock Tower" autoComplete="off"
+            <Field label="Address" htmlFor={`${id}-addr`} required>
+              <input id={`${id}-addr`} value={addr} maxLength={200} placeholder="e.g. 12, Rajpur Road" autoComplete="off"
                 onChange={(e) => { setAddr(e.target.value); clearMsg(); }} onKeyDown={onEnter} />
             </Field>
+            <Field label="PIN / Postal code" htmlFor={`${id}-pin`}>
+              <input id={`${id}-pin`} value={pin} maxLength={ctry === 'India' ? 6 : 10} placeholder={ctry === 'India' ? 'e.g. 248001' : 'Postal / ZIP code'} inputMode={ctry === 'India' ? 'numeric' : undefined} autoComplete="off"
+                onChange={(e) => onPin(e.target.value)} onKeyDown={onEnter} />
+            </Field>
+          </div>
+          <div className="fp-row fp-row-b">
             <Field label="Country" htmlFor={`${id}-country`}>
               <SearchSelect id={`${id}-country`} strict value={ctry} options={countryNames} placeholder="Search country"
                 onPick={(c) => { setCtry(c); setCtryManual(true); setState(''); setCity(''); setPin(''); setFromPin(false); clearMsg(); }} />
@@ -118,29 +126,24 @@ export default function FacilityPicker({ id, selected, max, country, invalid, on
                 <SearchSelect id={`${id}-city`} value={city} options={cities} placeholder={state ? `Search a city in ${state}` : 'Search city'}
                   onPick={(c) => { setCity(c); clearMsg(); }} />
               ) : (
-                <input id={`${id}-city`} value={city} maxLength={80} placeholder={state ? 'City' : 'Choose the state first, or type the city'} autoComplete="off" onChange={(e) => { setCity(e.target.value); clearMsg(); }} onKeyDown={onEnter} />
+                <input id={`${id}-city`} value={city} maxLength={80} placeholder={state ? 'City' : 'Type the city'} autoComplete="off" onChange={(e) => { setCity(e.target.value); clearMsg(); }} onKeyDown={onEnter} />
               )}
             </Field>
-            <Field label="PIN / Postal code" htmlFor={`${id}-pin`}>
-              <input id={`${id}-pin`} value={pin} maxLength={ctry === 'India' ? 6 : 10} placeholder={ctry === 'India' ? 'e.g. 248001' : 'Postal / ZIP code'} inputMode={ctry === 'India' ? 'numeric' : undefined} autoComplete="off"
-                onChange={(e) => onPin(e.target.value)} onKeyDown={onEnter} />
-              {fromPin && <small className="ok">Country, state and city filled from this PIN code. Change them if they are wrong.</small>}
-            </Field>
+            <button type="button" className="ob-btn ob-btn-primary ob-btn-sm fp-add" onClick={add}><Plus size={14} aria-hidden="true" /> Add</button>
           </div>
+          {fromPin && <small className="fp-note">Country, state and city filled from this PIN code. Change them if they are wrong.</small>}
           {msg && <p className="fp-msg" role="alert">{msg}</p>}
-          <div className="fp-actions">
-            <button type="button" className="ob-btn ob-btn-primary ob-btn-sm" onClick={add}><Plus size={14} aria-hidden="true" /> Add facility</button>
-          </div>
         </div>
       )}
 
+      {/* added facilities as compact name chips (several per row); the full address is in the tooltip and on the review step */}
       {selected.length > 0 && (
         <ul className="fp-list" aria-label="Facilities to create">
           {selected.map((f) => (
-            <li key={f.facility_name.toLowerCase()}>
-              <span className="fp-ico"><MapPin size={16} aria-hidden="true" /></span>
-              <span className="fp-txt"><b>{f.facility_name}</b><small>{lineOf(f) || 'No address'}</small></span>
-              <button type="button" className="fp-del" aria-label={`Remove ${f.facility_name}`} onClick={() => remove(f.facility_name)}><Trash2 size={15} /></button>
+            <li key={f.facility_name.toLowerCase()} title={lineOf(f) || 'No address'}>
+              <MapPin size={13} aria-hidden="true" />
+              <b className="fp-txt">{f.facility_name}</b>
+              <button type="button" className="fp-del" aria-label={`Remove ${f.facility_name}`} onClick={() => remove(f.facility_name)}><Trash2 size={13} /></button>
             </li>
           ))}
         </ul>

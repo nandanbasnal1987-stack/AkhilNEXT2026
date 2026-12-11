@@ -7,3 +7,5 @@ dist/
 .env
 .env.local
 *.logout.zip
+package-lock.json
+.well-known/
