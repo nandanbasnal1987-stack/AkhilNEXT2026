@@ -71,9 +71,7 @@ export default function OnboardProvider({ children }: { children: ReactNode }) {
       {children}
       {statusOpen && (
         <div className="ob-root">
-          <Modal title="Track your application" onClose={() => setStatusOpen(false)}>
-            <StatusPanel onApply={() => { setStatusOpen(false); open(undefined, 'status-popup'); }} />
-          </Modal>
+          <StatusPanel onClose={() => setStatusOpen(false)} onApply={() => { setStatusOpen(false); open(undefined, 'status-popup'); }} />
         </div>
       )}
       {contactOpen && (
