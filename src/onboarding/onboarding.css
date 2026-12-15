@@ -925,3 +925,24 @@
 .ob-root .pl-contact { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 0.8rem; padding: 0.85rem 1.05rem; border-radius: 1.1rem; border: 1px dashed color-mix(in srgb, var(--primary) 45%, var(--border)); background: color-mix(in srgb, var(--primary) 5%, transparent); }
 .ob-root .pl-contact .pl-main { flex: 1 1 220px; }
 .ob-root .pl-contact .ob-btn { margin-left: auto; }
+/* "Track your application" popup (StatusPage.tsx): the wizard / Contact us shell; height follows the content (form, then the
+   status card) up to the wizard's height and scrolls inside .w-body; 2 fields per row, one on phones */
+.ob-root .st-dialog { height: auto; max-height: min(94dvh, 600px); }
+.ob-root .st-body { padding-bottom: 1rem; }
+.ob-root .st-body .o-alert { margin: 0; }
+.ob-root .st-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+.ob-root .st-res { animation: w-pop 0.3s ease both; }
+.ob-root .st-res .w-sum-h .o-badge { flex: none; }
+.ob-root .st-res .st-mono { font-family: var(--font-mono); letter-spacing: 0.03em; }
+.ob-root .st-res .pt { margin-top: 0.75rem; padding-top: 0.85rem; border-top: 1px dashed var(--border); }
+.ob-root .st-res .pt-msg { margin-top: 0.75rem; }
+.ob-root .st-apply { margin: 0; font-size: 0.86rem; color: var(--muted); }
+.ob-root .st-apply a { display: inline-flex; align-items: center; gap: 0.3rem; color: var(--primary-text); font-weight: 600; text-decoration: none; }
+.ob-root .st-apply a svg { transition: transform 0.2s; }
+.ob-root .st-apply a:hover svg { transform: translateX(3px); }
+@media (max-width: 560px) {
+  .ob-root .st-grid { grid-template-columns: 1fr; }
+  .ob-root .st-dialog .w-foot { flex-wrap: wrap; }
+  .ob-root .st-dialog .w-foot .ob-btn { flex: 1 1 100%; justify-content: center; }
+}
+@media (prefers-reduced-motion: reduce) { .ob-root .st-res { animation: none; } }
