@@ -77,8 +77,11 @@ export default function FacilityPicker({ id, selected, max, country, invalid, on
     if (full) { setMsg('Plan limit reached.'); return; }
     const line = addr.trim().replace(/\s+/g, ' ').slice(0, 200);
     if (!line) { setMsg('Enter the address of this facility.'); return; }
-    if (city.trim() && cityError(city, ctry)) { setMsg(cityError(city, ctry) as string); return; }
-    if (pin.trim() && pinError(pin, state.trim(), ctry)) { setMsg(pinError(pin, state.trim(), ctry) as string); return; }
+    if (!state.trim()) { setMsg('Select the state of this facility.'); return; }
+    if (!city.trim()) { setMsg('Enter the city of this facility.'); return; }
+    if (cityError(city, ctry)) { setMsg(cityError(city, ctry) as string); return; }
+    if (!pin.trim()) { setMsg('Enter the PIN / postal code of this facility.'); return; }
+    if (pinError(pin, state.trim(), ctry)) { setMsg(pinError(pin, state.trim(), ctry) as string); return; }
     onChange((cur) => [...cur, { facility_id: '', facility_name: nm, address: { address_line_1: line, city: city.trim(), state: state.trim(), pincode: pin.trim(), country: ctry } }]);
     setName(''); setAddr(''); setState(''); setCity(''); setPin(''); setMsg(''); setFromPin(false);
   };
@@ -103,17 +106,17 @@ export default function FacilityPicker({ id, selected, max, country, invalid, on
               <input id={`${id}-addr`} value={addr} maxLength={200} placeholder="e.g. 12, Rajpur Road" autoComplete="off"
                 onChange={(e) => { setAddr(e.target.value); clearMsg(); }} onKeyDown={onEnter} />
             </Field>
-            <Field label="PIN / Postal code" htmlFor={`${id}-pin`}>
+            <Field label="PIN / Postal code" htmlFor={`${id}-pin`} required>
               <input id={`${id}-pin`} value={pin} maxLength={ctry === 'India' ? 6 : 10} placeholder={ctry === 'India' ? 'e.g. 248001' : 'Postal / ZIP code'} inputMode={ctry === 'India' ? 'numeric' : undefined} autoComplete="off"
                 onChange={(e) => onPin(e.target.value)} onKeyDown={onEnter} />
             </Field>
           </div>
           <div className="fp-row fp-row-b">
-            <Field label="Country" htmlFor={`${id}-country`}>
+            <Field label="Country" htmlFor={`${id}-country`} required>
               <SearchSelect id={`${id}-country`} strict value={ctry} options={countryNames} placeholder="Search country"
                 onPick={(c) => { setCtry(c); setCtryManual(true); setState(''); setCity(''); setPin(''); setFromPin(false); clearMsg(); }} />
             </Field>
-            <Field label="State / Province" htmlFor={`${id}-state`}>
+            <Field label="State / Province" htmlFor={`${id}-state`} required>
               {states.length ? (
                 <SearchSelect id={`${id}-state`} strict value={state} options={states.map((s) => s.name)} placeholder="Search state"
                   onPick={(s) => { setState(s); setCity(''); clearMsg(); }} />
@@ -121,7 +124,7 @@ export default function FacilityPicker({ id, selected, max, country, invalid, on
                 <input id={`${id}-state`} value={state} maxLength={80} placeholder="State / province / region" autoComplete="off" onChange={(e) => { setState(e.target.value); setCity(''); }} onKeyDown={onEnter} />
               )}
             </Field>
-            <Field label="City" htmlFor={`${id}-city`}>
+            <Field label="City" htmlFor={`${id}-city`} required>
               {cities.length ? (
                 <SearchSelect id={`${id}-city`} value={city} options={cities} placeholder={state ? `Search a city in ${state}` : 'Search city'}
                   onPick={(c) => { setCity(c); clearMsg(); }} />
