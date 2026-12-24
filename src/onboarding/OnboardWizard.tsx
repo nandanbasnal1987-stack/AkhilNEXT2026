@@ -75,7 +75,7 @@ const STEPS: StepNo[] = [1, 2, 3, 4];
 const NO_OPTIONS: string[] = [];
 /** Stands in for `plan` while the server has sent none, so the rest of the form never reads a missing plan. Never displayed. */
 const NO_PLAN: Plan = { code: '', name: '', blurb: '', price_label: '', price_monthly: null, max_facilities: null, features: [] };
-const TITLES = ['Clinic details', 'Contact & address', 'Billing', 'Review & confirm'] as const;
+const TITLES = ['Clinic details', 'Contact details', 'Billing', 'Review & confirm'] as const;
 const STEP_OF = Object.fromEntries(
   STEPS.flatMap((s) => STEP_FIELDS[s].map((k) => [k, s])),
 ) as Record<keyof Values, StepNo>;
@@ -118,6 +118,31 @@ function planPrice(p: Plan, cycle: BillingCycle): string {
   return cycle === 'annual' ? `${symbol}${(p.price_monthly * 10).toLocaleString()}/year` : `${p.price_label}/month`;
 }
 
+/* ------------------------------------------------------------------ facility -> billing address */
+
+const billingAddressOf = (f?: Facility) => ({
+  billing_address: f?.address?.address_line_1 ?? '', billing_city: f?.address?.city ?? '',
+  billing_state: f?.address?.state ?? '', billing_pincode: f?.address?.pincode ?? '',
+});
+
+/** The facility whose address is the billing address right now (none when it was typed by hand). */
+function billingFacility(v: Values): Facility | undefined {
+  if (!v.billing_address) return undefined;
+  return v.facilities.find((f) => Object.entries(billingAddressOf(f)).every(([k, x]) => v[k as TextKey] === x));
+}
+
+const billingCountry = (v: Values) => billingFacility(v)?.address?.country || v.country;
+
+/** Dropdown choice for a billing address typed by hand instead of taken from a facility. */
+const MANUAL_ADDRESS = 'Enter address manually';
+
+/** A new facility list: an address that came from a facility which is no longer listed is cleared. */
+function withFacilities(v: Values, facilities: Facility[]): Values {
+  const from = billingFacility(v);
+  const gone = from && !facilities.some((f) => f.facility_name === from.facility_name);
+  return { ...v, facilities, ...(gone ? billingAddressOf() : {}) };
+}
+
 /* ------------------------------------------------------------------ validation */
 
 function check(step: StepNo, v: Values, plan: Plan): Errors {
@@ -129,7 +154,9 @@ function check(step: StepNo, v: Values, plan: Plan): Errors {
     else if (!CODE_RE.test(v.clinic_code)) e.clinic_code = 'Use 3–10 letters or digits.';
     if (!v.facilities.length) e.facilities = 'Add at least one facility.';
     else if (plan.max_facilities !== null && v.facilities.length > plan.max_facilities) e.facilities = facilityLimitMsg(plan);
-    else if (v.facilities.some((f) => !f.address?.address_line_1?.trim())) e.facilities = 'Add an address for every facility.';
+    else if (v.facilities.some((f) => !f.address?.address_line_1?.trim() || !f.address.city?.trim() || !f.address.state?.trim() || !f.address.pincode?.trim())) {
+      e.facilities = 'Every facility needs an address, city, state and PIN code. Remove it and add it again.';
+    }
     req('clinic_type', 'Select the clinic type.');
   }
   if (step === 2) {
@@ -138,12 +165,6 @@ function check(step: StepNo, v: Values, plan: Plan): Errors {
     else if (!EMAIL_RE.test(v.email_id.trim())) e.email_id = 'Enter a valid email address.';
     if (!v.phone.trim()) e.phone = 'Enter a phone number.';
     else e.phone = contactPhoneError(v.phone);
-    req('address', 'Enter the street address.');
-    req('city', 'Enter the city.');
-    if (!e.city) e.city = cityError(v.city, v.country);
-    req('state', isIndia(v.country) ? 'Select the state.' : 'Enter the state / region.');
-    if (!v.pincode.trim()) e.pincode = 'Enter the PIN / postal code.';
-    else e.pincode = pinError(v.pincode, v.state.trim(), v.country);
     req('clinic_registration_id', 'Enter the registration / ID number.');
   }
   if (step === 3) {
@@ -152,13 +173,13 @@ function check(step: StepNo, v: Values, plan: Plan): Errors {
       req('billing_name', 'Enter the billing contact name.');
       req('billing_address', 'Enter the billing address.');
       req('billing_city', 'Enter the billing city.');
-      req('billing_state', isIndia(v.country) ? 'Select the billing state.' : 'Enter the billing state / region.');
+      req('billing_state', isIndia(billingCountry(v)) ? 'Select the billing state.' : 'Enter the billing state / region.');
     }
-    if (v.billing_city.trim() && !e.billing_city) e.billing_city = cityError(v.billing_city, v.country);
+    if (v.billing_city.trim() && !e.billing_city) e.billing_city = cityError(v.billing_city, billingCountry(v));
     if (must && !v.billing_email.trim()) e.billing_email = 'Enter the billing email.';
     else if (v.billing_email.trim() && !EMAIL_RE.test(v.billing_email.trim())) e.billing_email = 'Enter a valid email address.';
     if (must && !v.billing_pincode.trim()) e.billing_pincode = 'Enter the billing PIN / postal code.';
-    else if (v.billing_pincode.trim()) e.billing_pincode = pinError(v.billing_pincode, v.billing_state.trim(), v.country);
+    else if (v.billing_pincode.trim()) e.billing_pincode = pinError(v.billing_pincode, v.billing_state.trim(), billingCountry(v));
     if (v.billing_phone.trim()) e.billing_phone = contactPhoneError(v.billing_phone);
   }
   if (step === 4 && !v.consent) e.consent = 'Please confirm to submit your application.';
@@ -288,7 +309,6 @@ export default function OnboardWizard({ variant, initialPlan, onClose, onContact
   const phoneD = useDebounced(v.phone.trim(), 600);
   const nameD = useDebounced(v.clinic_name.trim(), 600);
   const codeD = useDebounced(v.clinic_code, 600);
-  const countryManual = useRef(false); // the applicant chose the country by hand: a PIN code will not switch it
   // country code of the contact phone (India +91 by default); v.phone keeps the stored form, see joinPhone in geo.ts
   const [phoneCc, setPhoneCc] = useState({ iso: DEFAULT_DIAL.iso, dial: DEFAULT_DIAL.dial });
   const ccManual = useRef(false); // the applicant chose the code by hand: changing the country will not switch it
@@ -349,7 +369,6 @@ export default function OnboardWizard({ variant, initialPlan, onClose, onContact
         const start = (firstBad ?? Math.min(d.last_step + 1, 4)) as StepNo;
         STEPS.forEach((s) => { if (s < start && s <= d.last_step) saved.current[s] = snapshot(s, restored); });
         codeTouched.current = restored.clinic_code !== '';
-        if (restored.country && restored.country !== 'India') countryManual.current = true;
         if (d.last_step >= 3) setPlanChosen(true);
         setV(restored);
         setStep(start);
@@ -393,26 +412,30 @@ export default function OnboardWizard({ variant, initialPlan, onClose, onContact
     return () => { live = false; };
   }, [emailD, phoneD, nameD, codeD, draftId]);
 
-  // A known PIN / postal code fills the country, state and city (India and the United States; offline data).
-  const pinD = useDebounced(v.pincode, 350);
+  // the contact address is not asked for any more: it is the first facility's address
   useEffect(() => {
-    const p = pinD.trim();
-    if (!/^\d{5,6}$/.test(p)) return undefined;
-    let live = true;
-    lookupPin(p, v.country, !countryManual.current).then((hit) => {
-      if (!live || !hit) return;
-      setV((prev) => (prev.pincode.trim() !== p ? prev : { ...prev, country: hit.country, state: hit.state, city: hit.city }));
+    const a = v.facilities[0]?.address;
+    if (!a) return;
+    setV((p) => {
+      const next = { ...p, address: a.address_line_1 ?? '', city: a.city ?? '', state: a.state ?? '', pincode: a.pincode ?? '', country: a.country || p.country };
+      return snapshot(2, next) === snapshot(2, p) ? p : next;
     });
-    return () => { live = false; };
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [pinD]);
+  }, [v.facilities]);
 
+  const [billManual, setBillManual] = useState(false); // the applicant chose to type the billing address
+  // with one facility its address is the billing address; with several the applicant chooses on the billing step
+  useEffect(() => {
+    if (step !== 3 || v.facilities.length !== 1 || billManual) return;
+    setV((p) => (p.billing_address.trim() ? p : { ...p, ...billingAddressOf(p.facilities[0]) }));
+  }, [step, v.facilities]);
+
+  // a PIN typed by hand fills state and city; a facility's own address is left as it was entered
   const billPinD = useDebounced(v.billing_pincode, 350);
   useEffect(() => {
     const p = billPinD.trim();
-    if (v.same_as_contact || !/^\d{5,6}$/.test(p)) return undefined;
+    if (billingFacility(v) || !/^\d{5,6}$/.test(p)) return undefined;
     let live = true;
-    lookupPin(p, v.country, false).then((hit) => {
+    lookupPin(p, billingCountry(v), false).then((hit) => {
       if (!live || !hit) return;
       setV((prev) => (prev.billing_pincode.trim() !== p ? prev : { ...prev, billing_state: hit.state, billing_city: hit.city }));
     });
@@ -420,17 +443,14 @@ export default function OnboardWizard({ variant, initialPlan, onClose, onContact
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [billPinD]);
 
-  // "same as contact" keeps the billing fields in step with the contact fields
+  // until one of them is typed by hand, the billing name, email and phone follow the contact fields
   useEffect(() => {
     if (!v.same_as_contact) return;
     setV((p) => {
-      const next = {
-        ...p, billing_name: p.contact_person, billing_email: p.email_id, billing_phone: p.phone,
-        billing_address: p.address, billing_city: p.city, billing_state: p.state, billing_pincode: p.pincode,
-      };
+      const next = { ...p, billing_name: p.contact_person, billing_email: p.email_id, billing_phone: p.phone };
       return snapshot(3, next) === snapshot(3, p) ? p : next;
     });
-  }, [step, v.same_as_contact, v.contact_person, v.email_id, v.phone, v.address, v.city, v.state, v.pincode]);
+  }, [step, v.same_as_contact, v.contact_person, v.email_id, v.phone]);
 
   /* ---- errors */
 
@@ -483,7 +503,7 @@ export default function OnboardWizard({ variant, initialPlan, onClose, onContact
     setV((p) => ({ ...p, clinic_code: code }));
     if (serverErrors.clinic_code) setServerErrors((p) => ({ ...p, clinic_code: undefined }));
   };
-  const BILLING_COPIED: TextKey[] = ['billing_name', 'billing_email', 'billing_phone', 'billing_address', 'billing_city', 'billing_state', 'billing_pincode'];
+  const BILLING_COPIED: TextKey[] = ['billing_name', 'billing_email', 'billing_phone'];
   const editBilling = (k: TextKey) => (e: ChangeEvent<HTMLInputElement | HTMLSelectElement>) => {
     const value = e.target.value;
     setV((p) => ({ ...p, [k]: value, same_as_contact: false }));
@@ -503,7 +523,7 @@ export default function OnboardWizard({ variant, initialPlan, onClose, onContact
       const cut = next.max_facilities !== null && p.facilities.length > next.max_facilities;
       if (cut) setNotice(`Your facility selection was reduced to ${next.max_facilities} to fit the ${next.name} plan.`);
       else setNotice('');
-      return { ...p, plan_code: code, facilities: cut ? p.facilities.slice(0, next.max_facilities as number) : p.facilities };
+      return { ...withFacilities(p, cut ? p.facilities.slice(0, next.max_facilities as number) : p.facilities), plan_code: code };
     });
   };
 
@@ -547,8 +567,10 @@ export default function OnboardWizard({ variant, initialPlan, onClose, onContact
   const focusFirstInvalid = () =>
     setTimeout(() => {
       const el = dialog.current?.querySelector<HTMLElement>('[data-invalid="true"] input, [data-invalid="true"] select, [data-invalid="true"] textarea, [data-invalid="true"] button');
-      el?.focus();
-      el?.scrollIntoView({ block: 'center', behavior: 'smooth' });
+      el?.focus({ preventScroll: true });
+      // scroll only the form body: scrollIntoView would also shift the dialog itself and cut off its header
+      const box = el?.closest<HTMLElement>('.w-body');
+      if (el && box) box.scrollBy({ top: el.getBoundingClientRect().top - box.getBoundingClientRect().top - box.clientHeight / 2, behavior: 'smooth' });
     }, 40);
 
   const saveStep = async (s: StepNo, partial?: boolean) => {
@@ -741,17 +763,18 @@ export default function OnboardWizard({ variant, initialPlan, onClose, onContact
     />
   );
 
-  /** A value picked in a SearchSelect: same effect as typing it (a billing field picked by hand stops copying the contact address). */
-  const pick = (k: 'state' | 'billing_state' | 'city' | 'billing_city') => (value: string) => {
-    setV((p) => (BILLING_COPIED.includes(k) ? { ...p, [k]: value, same_as_contact: false } : { ...p, [k]: value }));
+  const billFrom = billingFacility(v);
+  const billCountry = billingCountry(v);
+
+  /** A value picked in a SearchSelect: same effect as typing it. */
+  const pick = (k: 'billing_state' | 'billing_city') => (value: string) => {
+    setV((p) => ({ ...p, [k]: value }));
     if (serverErrors[k]) setServerErrors((p) => ({ ...p, [k]: undefined }));
   };
 
   /** State dropdown (all Indian states), the same searchable dropdown as step 1; keeps a value from an older draft that is not in the list. */
-  const stateSelect = (k: 'state' | 'billing_state') => {
-    if (!isIndia(v.country)) {
-      return input(k, { placeholder: 'State / province / region', autoComplete: k === 'state' ? 'address-level1' : 'off', maxLength: 80 });
-    }
+  const stateSelect = (k: 'billing_state') => {
+    if (!isIndia(billCountry)) return input(k, { placeholder: 'State / province / region', autoComplete: 'off', maxLength: 80 });
     const names = stateNames();
     const options = v[k] && !names.includes(v[k]) ? [v[k], ...names] : names;
     return (
@@ -760,10 +783,10 @@ export default function OnboardWizard({ variant, initialPlan, onClose, onContact
   };
 
   /** City dropdown with the cities of the chosen state (same searchable dropdown as step 1); a city that is not listed can still be used. */
-  const cityBox = (k: 'city' | 'billing_city', stateKey: 'state' | 'billing_state') => {
-    if (!isIndia(v.country)) return input(k, { placeholder: 'City', autoComplete: k === 'city' ? 'address-level2' : 'off', maxLength: 80 });
+  const cityBox = (k: 'billing_city') => {
+    if (!isIndia(billCountry)) return input(k, { placeholder: 'City', autoComplete: 'off', maxLength: 80 });
     return (
-      <SearchSelect id={`w-${k}`} value={v[k]} options={citiesOf(v[stateKey])} placeholder={v[stateKey] ? 'Search city' : 'Pick the state first'} invalid={!!err(k)} onPick={pick(k)} onBlur={blur(k)} />
+      <SearchSelect id={`w-${k}`} value={v[k]} options={citiesOf(v.billing_state)} placeholder={v.billing_state ? 'Search city' : 'Pick the state first'} invalid={!!err(k)} onPick={pick(k)} onBlur={blur(k)} />
     );
   };
 
@@ -825,7 +848,7 @@ export default function OnboardWizard({ variant, initialPlan, onClose, onContact
                 max={planChosen ? plan.max_facilities : null}
                 country={v.country}
                 invalid={!!err('facilities')}
-                onChange={(update) => { setV((p) => ({ ...p, facilities: update(p.facilities) })); if (serverErrors.facilities) setServerErrors((p) => ({ ...p, facilities: undefined })); }}
+                onChange={(update) => { setV((p) => withFacilities(p, update(p.facilities))); if (serverErrors.facilities) setServerErrors((p) => ({ ...p, facilities: undefined })); }}
               />
             </Field>
           </div>
@@ -836,8 +859,7 @@ export default function OnboardWizard({ variant, initialPlan, onClose, onContact
     if (step === 2) {
       return (
         <>
-          {/* step 2 fits the modal without scrolling, same field size as step 1: 4 rows of 3 columns
-              (contact | email | phone, country | state | city, PIN | address x2, registration | notes | doctor) */}
+          {/* step 2: 2 rows of 3 columns (contact | email | phone, registration | notes | doctor); the address comes from the facilities */}
           <div className="w-fields w-grid3 w-compact">
             <Field label="Contact Person" htmlFor="w-contact_person" required error={err('contact_person')}>
               {input('contact_person', { placeholder: 'e.g. Dr. Asha Rawat', autoComplete: 'name' })}
@@ -864,24 +886,6 @@ export default function OnboardWizard({ variant, initialPlan, onClose, onContact
                   inputMode="tel"
                 />
               </div>
-            </Field>
-            <Field label="Country" htmlFor="w-country" required>
-              <SearchSelect
-                id="w-country"
-                strict
-                value={v.country}
-                options={v.country && !countryNames.includes(v.country) ? [v.country, ...countryNames] : countryNames}
-                placeholder="Search or select country"
-                onPick={(c) => { countryManual.current = true; setV((p) => ({ ...p, country: c })); }}
-              />
-            </Field>
-            <Field label="State" htmlFor="w-state" required error={err('state')}>{stateSelect('state')}</Field>
-            <Field label="City" htmlFor="w-city" required error={err('city')}>{cityBox('city', 'state')}</Field>
-            <Field label="PIN / Postal Code" htmlFor="w-pincode" required error={err('pincode')}>
-              {input('pincode', isIndia(v.country) ? { placeholder: 'e.g. 248001', autoComplete: 'postal-code', inputMode: 'numeric', maxLength: 6 } : { placeholder: 'Postal / ZIP code', autoComplete: 'postal-code', maxLength: 10 })}
-            </Field>
-            <Field label="Street Address" htmlFor="w-address" required className="w-span2" error={err('address')}>
-              {input('address', { placeholder: 'e.g. 12, Rajpur Road, Near Clock Tower', autoComplete: 'street-address', maxLength: 250 })}
             </Field>
             <Field label="Registration / ID No." htmlFor="w-clinic_registration_id" required error={err('clinic_registration_id')}>
               {input('clinic_registration_id', { placeholder: 'e.g. CL/2024/1234', maxLength: 60 })}
@@ -931,16 +935,6 @@ export default function OnboardWizard({ variant, initialPlan, onClose, onContact
             onQuote={setQuote}
           />
 
-          <div className="w-same">
-            <label className="o-check">
-              <input type="checkbox" checked={v.same_as_contact} onChange={(e) => setV((p) => ({ ...p, same_as_contact: e.target.checked }))} />
-              <span>Same as contact details</span>
-            </label>
-            {v.same_as_contact && (
-              <p className="o-note">These are copied from your contact details in step 2. Start typing in any field to use different billing details.</p>
-            )}
-          </div>
-
           <div className="w-fields w-grid3 w-compact">
             <Field label="Billing Contact Name" htmlFor="w-billing_name" required={billingNeeded} error={err('billing_name')}>
               {input('billing_name', { placeholder: 'e.g. Accounts team or Dr. Asha Rawat', autoComplete: 'off' })}
@@ -968,6 +962,22 @@ export default function OnboardWizard({ variant, initialPlan, onClose, onContact
                 />
               </div>
             </Field>
+            {/* take the billing address from one of the facilities, or type it */}
+            <Field label="Billing address from" htmlFor="w-billing_facility" full hint={billFrom || billManual || v.billing_address ? undefined : 'Choose a facility, or enter the address manually.'}>
+              <SearchSelect
+                id="w-billing_facility"
+                strict
+                value={billFrom?.facility_name ?? (billManual || v.billing_address ? MANUAL_ADDRESS : '')}
+                options={[...v.facilities.map((f) => f.facility_name), MANUAL_ADDRESS]}
+                placeholder="Choose a facility"
+                onPick={(name) => {
+                  const facility = v.facilities.find((f) => f.facility_name === name);
+                  setBillManual(!facility);
+                  setV((p) => ({ ...p, ...billingAddressOf(facility) }));
+                  setServerErrors((p) => ({ ...p, billing_address: undefined, billing_city: undefined, billing_state: undefined, billing_pincode: undefined }));
+                }}
+              />
+            </Field>
             <Field label="Billing Address" htmlFor="w-billing_address" required={billingNeeded} className="w-span2" error={err('billing_address')}>
               {input('billing_address', { placeholder: 'e.g. 12, Rajpur Road, Near Clock Tower', maxLength: 250, autoComplete: 'off' })}
             </Field>
@@ -975,7 +985,7 @@ export default function OnboardWizard({ variant, initialPlan, onClose, onContact
               {input('tax_id', { placeholder: 'e.g. 22AAAAA0000A1Z5', maxLength: 40, autoComplete: 'off' })}
             </Field>
             <Field label="State" htmlFor="w-billing_state" required={billingNeeded} error={err('billing_state')}>{stateSelect('billing_state')}</Field>
-            <Field label="City" htmlFor="w-billing_city" required={billingNeeded} error={err('billing_city')}>{cityBox('billing_city', 'billing_state')}</Field>
+            <Field label="City" htmlFor="w-billing_city" required={billingNeeded} error={err('billing_city')}>{cityBox('billing_city')}</Field>
             <Field label="PIN / Postal Code" htmlFor="w-billing_pincode" required={billingNeeded} error={err('billing_pincode')}>{input('billing_pincode', { placeholder: 'e.g. 248001', inputMode: 'numeric', maxLength: 6, autoComplete: 'off' })}</Field>
           </div>
           {/* a paid plan already says this in the price summary */}
@@ -999,17 +1009,16 @@ export default function OnboardWizard({ variant, initialPlan, onClose, onContact
         ])}
         {sumCard(2, [
           ['Contact person', v.contact_person.trim()], ['Email', v.email_id.trim(), true], ['Phone', v.phone.trim() && (v.phone.trim().startsWith('+') ? v.phone.trim() : `${DEFAULT_DIAL.dial} ${v.phone.trim()}`)], ['Also a doctor', v.contact_is_doctor ? 'Yes' : 'No'],
-          ['Address', [v.address, v.city, v.state, v.pincode].map((x) => x.trim()).filter(Boolean).join(', '), true], ['Country', v.country],
           ['Registration / ID', v.clinic_registration_id.trim()], ['Additional info', v.additional_info.trim(), true],
         ])}
         {sumCard(3, [
           ['Plan', quote && quote.plan.code === plan.code && plan.price_monthly ? `${plan.name} · ${v.billing_cycle === 'annual' ? 'Annual' : 'Monthly'} · ${quote.total_formatted}` : `${plan.name} · ${planPrice(plan, plan.price_monthly ? v.billing_cycle : 'monthly')}`, true],
           ['Offer', quote?.offers_applied.filter((o) => o.kind === 'festive').map((o) => o.label).join(', ') ?? ''],
           ['Coupon', quote?.offers_applied.find((o) => o.kind === 'coupon')?.code ?? ''],
-          ['Billing contact', v.same_as_contact ? 'Same as contact details' : v.billing_name.trim()],
-          ['Billing email', v.same_as_contact ? '' : v.billing_email.trim()],
-          ['Billing phone', v.same_as_contact || !v.billing_phone.trim() ? '' : v.billing_phone.trim().startsWith('+') ? v.billing_phone.trim() : `${DEFAULT_DIAL.dial} ${v.billing_phone.trim()}`],
-          ['Billing address', v.same_as_contact ? '' : [v.billing_address, v.billing_city, v.billing_state, v.billing_pincode].map((x) => x.trim()).filter(Boolean).join(', '), true],
+          ['Billing contact', v.billing_name.trim()],
+          ['Billing email', v.billing_email.trim()],
+          ['Billing phone', !v.billing_phone.trim() ? '' : v.billing_phone.trim().startsWith('+') ? v.billing_phone.trim() : `${DEFAULT_DIAL.dial} ${v.billing_phone.trim()}`],
+          ['Billing address', [v.billing_address, v.billing_city, v.billing_state, v.billing_pincode].map((x) => x.trim()).filter(Boolean).join(', '), true],
           ['Tax ID', v.tax_id.trim()],
         ])}
         <label className={`o-check w-consent${err('consent') ? ' invalid' : ''}`} data-invalid={err('consent') ? 'true' : undefined}>

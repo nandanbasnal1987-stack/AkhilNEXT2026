@@ -851,10 +851,6 @@
 .ob-root .w-s3 .pl-sum .pl-total { margin-top: 0.15rem; padding-top: 0.3rem; font-size: 0.88rem; }
 .ob-root .w-s3 .pl-sum .pl-total dd { font-size: 1rem; }
 /* "Same as contact details" with its note on the same line */
-.ob-root .w-s3 .w-same { display: flex; flex-wrap: wrap; align-items: center; gap: 0.2rem 0.8rem; }
-.ob-root .w-s3 .w-same .o-check { align-items: center; gap: 0.5rem; font-size: 0.85rem; font-weight: 600; }
-.ob-root .w-s3 .w-same .o-check input { width: 16px; height: 16px; margin-top: 0; }
-.ob-root .w-s3 .w-same .o-note { font-size: 0.78rem; }
 .ob-root .w-s3 .w-note { font-size: 0.78rem; }
 @media (max-width: 640px) {
   .ob-root .w-s3 .pl { grid-template-columns: minmax(0, 1fr); }
