@@ -1,9 +1,9 @@
 .section-1 .hero{
       position: relative;
       height: calc(100vh - 119px);
-      min-height: 850px;
+      min-height: 620px;
       overflow: hidden;
-      background: #6b4f38;
+      /* background: #6b4f38; */
       isolation: isolate;
     }
 .section-1 .scene{
@@ -40,7 +40,7 @@
 .section-1 .copy{
       position: absolute;
       left: 72px;
-      top: 176px;
+      top: 40px;
       width: min(720px, calc(100% - 144px));
       color: #fff;
     }

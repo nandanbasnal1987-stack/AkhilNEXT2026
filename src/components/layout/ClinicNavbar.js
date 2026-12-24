@@ -248,7 +248,7 @@ export default function ClinicNavbar() {
               </a>
             </li>
           ))}
-          <li className="d-none">
+          <li className="d-none_remove">
             <Link
               href="/AugastamClinic/pricing"
               className={pathname === "/AugastamClinic/pricing" ? "active" : ""}
