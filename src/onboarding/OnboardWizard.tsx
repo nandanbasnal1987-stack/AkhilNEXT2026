@@ -3,8 +3,8 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import type { ChangeEvent, FormEvent, KeyboardEvent as ReactKeyEvent, ReactNode } from 'react';
 import { ArrowLeft, ArrowRight, Building2, Check, ClipboardCheck, Copy, CreditCard, Info, Loader2, Mail, MapPin, Pencil, Settings2, User, X } from 'lucide-react';
-import { ApiError, api, isMock } from './api/onboarding';
-import type { AvailabilityQuery, BillingCycle, DraftData, Facility, Plan, PlanCode, Quote, SubmitPayload, SubmitResult } from './api/onboarding';
+import { ApiError, EDIT_SECTION_LABELS, api, isMock } from './api/onboarding';
+import type { AvailabilityQuery, BillingCycle, DraftData, EditInfo, EditSection, Facility, Plan, PlanCode, Quote, SubmitPayload, SubmitResult } from './api/onboarding';
 import { Field, useDebounced } from './onboardUi';
 import ClinicPreview from './ClinicPreview';
 import ProgressTracker from './ProgressTracker';
@@ -234,6 +234,22 @@ function applyDraft(base: Values, d: DraftData): Values {
   return out;
 }
 
+/* ------------------------------------------------------------------ edit mode ("Changes requested" link) */
+
+/** Wizard step that holds each section the admin can open. */
+const SECTION_STEP: Record<EditSection, StepNo> = { clinic: 1, facilities: 1, contact: 2, registration: 2, billing: 3, plan: 3 };
+/** Never editable from an edit link, whatever the server lists. */
+const ALWAYS_LOCKED: (keyof Values)[] = ['email_id', 'clinic_code'];
+/** Backend field behind a wizard field: the flat billing_* fields are one `billing` object on the server. */
+const apiField = (k: keyof Values): string =>
+  k === 'same_as_contact' || k === 'tax_id' || (k.startsWith('billing_') && k !== 'billing_cycle') ? 'billing' : k;
+
+function linkProblem(e: unknown): { msg: string; canResend: boolean } {
+  if (e instanceof ApiError && e.statusCode === 403) return { msg: 'This link is not valid any more. A newer link may have been sent to you.', canResend: true };
+  if (e instanceof ApiError && e.statusCode === 410) return { msg: 'This link has expired, or the application can no longer be changed.', canResend: true };
+  return { msg: e instanceof ApiError ? e.message : 'Something went wrong. Please try again.', canResend: false };
+}
+
 const snapshot = (step: StepNo, v: Values) => JSON.stringify(STEP_FIELDS[step].map((k) => v[k]));
 
 /* ------------------------------------------------------------------ facility entry (new facilities, typed) */
@@ -246,11 +262,13 @@ interface Props {
   onClose?: () => void;
   /** Custom is a sales enquiry: when picked in the plan dropdown the host opens the Contact us form. */
   onContact?: () => void;
+  /** Opened from the "Changes requested" email link: edit the submitted application instead of a draft. */
+  edit?: { id: string; t: string };
 }
 
 interface Avail { email?: boolean; phone?: boolean; name?: boolean; code?: boolean }
 
-export default function OnboardWizard({ variant, initialPlan, onClose, onContact }: Props) {
+export default function OnboardWizard({ variant, initialPlan, onClose, onContact, edit }: Props) {
   const base = useRef<Values>({ ...EMPTY, plan_code: initialPlan ?? 'standard' });
   const saved = useRef<Partial<Record<StepNo, string>>>({});
   const codeTouched = useRef(false);
@@ -260,8 +278,19 @@ export default function OnboardWizard({ variant, initialPlan, onClose, onContact
   const [v, setV] = useState<Values>(base.current);
   const [step, setStep] = useState<StepNo>(1);
   const [maxStep, setMaxStep] = useState<StepNo>(1);
-  const [draftId, setDraftId] = useState<string | null>(() => store.get(DRAFT_KEY));
-  const [resuming, setResuming] = useState<boolean>(() => store.get(DRAFT_KEY) !== null);
+  // in edit mode the "draft" is the submitted request itself (request_id for availability checks and the resubmit)
+  const [draftId, setDraftId] = useState<string | null>(() => edit?.id ?? store.get(DRAFT_KEY));
+  const [resuming, setResuming] = useState<boolean>(() => !!edit || store.get(DRAFT_KEY) !== null);
+  const [editInfo, setEditInfo] = useState<EditInfo | null>(null);
+  const [linkError, setLinkError] = useState<{ msg: string; canResend: boolean } | null>(null);
+  const [linkSent, setLinkSent] = useState(false);
+  /** Edit mode: only fields of the sections the admin opened may change; consent is asked every time. */
+  const canEdit = (k: keyof Values): boolean => {
+    if (!edit || k === 'consent') return true;
+    if (!editInfo || ALWAYS_LOCKED.includes(k)) return false;
+    const f = apiField(k);
+    return editInfo.editable_fields.includes(f) && !editInfo.locked_fields.includes(f);
+  };
   // Plans come ONLY from the server (GLOBALS type "plan"): nothing is shown from a built-in list. No plans = the plan step just offers "Contact us".
   const [plans, setPlans] = useState<Plan[]>([]);
   const [plansReady, setPlansReady] = useState(false);
@@ -346,8 +375,20 @@ export default function OnboardWizard({ variant, initialPlan, onClose, onContact
     return () => { live = false; };
   }, []);
 
-  // resume a saved draft
+  /** Saved answers -> form values; a saved "+<code> <number>" puts its code back in the picker (a saved phone keeps its code even if the country differs). */
+  const hydrate = (data: DraftData): Values => {
+    const restored = applyDraft(base.current, data);
+    const sp = splitPhone(restored.phone);
+    if (sp) { setPhoneCc({ iso: sp.iso, dial: sp.dial }); restored.phone = joinPhone(sp.dial, sp.national); }
+    if (restored.phone.trim()) ccManual.current = true;
+    const sb = splitPhone(restored.billing_phone);
+    if (sb) { setBillCc({ iso: sb.iso, dial: sb.dial }); restored.billing_phone = joinPhone(sb.dial, sb.national); }
+    return restored;
+  };
+
+  // resume a saved draft, once the plans are known (the facility limit and the first incomplete step depend on the plan)
   useEffect(() => {
+    if (!plansReady || edit) return;
     const id = store.get(DRAFT_KEY);
     if (!id) return;
     let live = true;
@@ -355,15 +396,9 @@ export default function OnboardWizard({ variant, initialPlan, onClose, onContact
       .then((d) => {
         if (!live) return;
         if (d.status !== 'Draft') { store.del(DRAFT_KEY); setDraftId(null); return; }
-        const restored = applyDraft(base.current, d.data);
-        // a saved "+<code> <number>" puts its code back in the picker; a saved phone keeps its code even if the country differs
-        const sp = splitPhone(restored.phone);
-        if (sp) { setPhoneCc({ iso: sp.iso, dial: sp.dial }); restored.phone = joinPhone(sp.dial, sp.national); }
-        if (restored.phone.trim()) ccManual.current = true;
-        const sb = splitPhone(restored.billing_phone);
-        if (sb) { setBillCc({ iso: sb.iso, dial: sb.dial }); restored.billing_phone = joinPhone(sb.dial, sb.national); }
+        const restored = hydrate(d.data);
         if (initialPlan) restored.plan_code = initialPlan;
-        const p = plans.find((x) => x.code === restored.plan_code) ?? plans[0];
+        const p = plans.find((x) => x.code === restored.plan_code) ?? plans[0] ?? NO_PLAN;
         if (p.max_facilities !== null) restored.facilities = restored.facilities.slice(0, p.max_facilities);
         const firstBad = STEPS.slice(0, 3).find((s) => Object.keys(check(s, restored, p)).length > 0);
         const start = (firstBad ?? Math.min(d.last_step + 1, 4)) as StepNo;
@@ -377,6 +412,29 @@ export default function OnboardWizard({ variant, initialPlan, onClose, onContact
       .catch((err) => {
         if (live && err instanceof ApiError && err.statusCode === 404) { store.del(DRAFT_KEY); setDraftId(null); }
       })
+      .finally(() => { if (live) setResuming(false); });
+    return () => { live = false; };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [plansReady]);
+
+  // edit link: load the submitted answers and what may change, then open the first step with something to change
+  useEffect(() => {
+    if (!edit) return;
+    let live = true;
+    api.getEdit(edit.id, edit.t)
+      .then((d) => {
+        if (!live) return;
+        const restored = hydrate(d.data);
+        codeTouched.current = true; // the clinic code is locked: never re-suggest it from the name
+        STEPS.forEach((n) => { saved.current[n] = snapshot(n, restored); });
+        const steps = d.sections.map((x) => SECTION_STEP[x]).filter(Boolean);
+        setEditInfo(d);
+        setPlanChosen(true);
+        setV(restored);
+        setStep((steps.length ? Math.min(...steps) : 4) as StepNo);
+        setMaxStep(4);
+      })
+      .catch((e) => { if (live) setLinkError(linkProblem(e)); })
       .finally(() => { if (live) setResuming(false); });
     return () => { live = false; };
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -401,7 +459,7 @@ export default function OnboardWizard({ variant, initialPlan, onClose, onContact
           code: q.clinic_code ? r.clinic_code_available : undefined,
         });
         // The clinic code is not an input on the form, so a taken code must never block the applicant: pick the next free variant (RC, RC2, RC3 ...).
-        if (q.clinic_code && r.clinic_code_available === false && codeBump.current < 30) {
+        if (!edit && q.clinic_code && r.clinic_code_available === false && codeBump.current < 30) {
           codeBump.current += 1;
           const base = suggestCode(nameD);
           const tag = String(codeBump.current + 1);
@@ -445,12 +503,12 @@ export default function OnboardWizard({ variant, initialPlan, onClose, onContact
 
   // until one of them is typed by hand, the billing name, email and phone follow the contact fields
   useEffect(() => {
-    if (!v.same_as_contact) return;
+    if (!v.same_as_contact || !canEdit('billing_name')) return; // edit mode: locked billing details stay as submitted
     setV((p) => {
       const next = { ...p, billing_name: p.contact_person, billing_email: p.email_id, billing_phone: p.phone };
       return snapshot(3, next) === snapshot(3, p) ? p : next;
     });
-  }, [step, v.same_as_contact, v.contact_person, v.email_id, v.phone]);
+  }, [step, v.same_as_contact, v.contact_person, v.email_id, v.phone, editInfo]); // eslint-disable-line react-hooks/exhaustive-deps
 
   /* ---- errors */
 
@@ -463,8 +521,10 @@ export default function OnboardWizard({ variant, initialPlan, onClose, onContact
     if (avail.name === false && nameD === v.clinic_name.trim()) dup.clinic_name = 'This clinic name is already taken.';
     (Object.keys(dup) as (keyof Values)[]).forEach((k) => { if (STEP_OF[k] === s && !e[k]) e[k] = dup[k]; });
     if (s === 3 && noPlans) e.plan_code = 'Please contact us to continue.';
+    // edit mode: a field the applicant cannot change must never block them
+    if (edit) (Object.keys(e) as (keyof Values)[]).forEach((k) => { if (!canEdit(k)) delete e[k]; });
     return e;
-  }, [v, plan, planChosen, avail, emailD, phoneD, nameD, codeD, geoTick, noPlans]);
+  }, [v, plan, planChosen, avail, emailD, phoneD, nameD, codeD, geoTick, noPlans, editInfo]); // eslint-disable-line react-hooks/exhaustive-deps
 
   const current = useMemo(() => stepErrors(step), [stepErrors, step]);
   const err = (k: keyof Values): string | undefined => serverErrors[k] ?? (showErrors || touched[k] ? current[k] : undefined);
@@ -531,6 +591,7 @@ export default function OnboardWizard({ variant, initialPlan, onClose, onContact
 
   const applyApiError = (e: unknown, stay?: StepNo): StepNo | null => {
     if (!(e instanceof ApiError)) { setFormError('Something went wrong. Please try again.'); return null; }
+    if (edit && (e.statusCode === 403 || e.statusCode === 410)) { setLinkError(linkProblem(e)); return null; }
     const fields: Errors = {};
     Object.entries(e.errors).forEach(([key, msg]) => {
       const f = fieldOf(key);
@@ -538,7 +599,7 @@ export default function OnboardWizard({ variant, initialPlan, onClose, onContact
     });
     // the server found the (hidden) clinic code taken: change it and let the applicant press Next again
     let codeChanged = false;
-    if (fields.clinic_code) {
+    if (fields.clinic_code && !edit) {
       delete fields.clinic_code;
       codeBump.current += 1;
       const tag = String(codeBump.current + 1);
@@ -550,7 +611,7 @@ export default function OnboardWizard({ variant, initialPlan, onClose, onContact
     // say which value is wrong too: some keys (like the clinic code) are not an input on the form, so nothing would be highlighted
     const firstMsg = Object.values(e.errors)[0];
     setFormError(codeChanged && !Object.keys(fields).length ? 'We adjusted your clinic code because it was already in use. Please press Next again.' : firstMsg && e.statusCode === 400 && !e.message.includes(firstMsg) ? `${e.message} ${firstMsg}` : e.message);
-    if (e.statusCode === 404 && draftId) {
+    if (e.statusCode === 404 && draftId && !edit) {
       store.del(DRAFT_KEY);
       setDraftId(null);
       setFormError('Your saved draft is no longer available. Press Next to save it again.');
@@ -574,11 +635,18 @@ export default function OnboardWizard({ variant, initialPlan, onClose, onContact
     }, 40);
 
   const saveStep = async (s: StepNo, partial?: boolean) => {
+    if (edit) {
+      // the server drops fields outside the open sections; a step with nothing to change is not sent at all
+      if (STEP_FIELDS[s].some((k) => k !== 'consent' && canEdit(k))) {
+        await api.saveEdit(edit.id, { t: edit.t, step: s, data: stepData(s, v), ...(partial ? { partial: true } : {}) });
+      }
+      if (!partial) saved.current[s] = snapshot(s, v);
+      return;
+    }
     const res = await api.saveDraft({ request_id: draftId ?? undefined, step: s, data: stepData(s, v), ...(partial ? { partial: true } : {}) });
     store.set(DRAFT_KEY, res.request_id);
     setDraftId(res.request_id);
     if (!partial) saved.current[s] = snapshot(s, v);
-    return res;
   };
 
   const advance = async (to: StepNo) => {
@@ -624,6 +692,7 @@ export default function OnboardWizard({ variant, initialPlan, onClose, onContact
     const t = (k: TextKey) => v[k].trim();
     return {
       request_id: draftId ?? undefined,
+      ...(edit ? { t: edit.t } : {}),
       idempotency_key: idemKey(),
       consent: true,
       plan_code: v.plan_code,
@@ -666,14 +735,30 @@ export default function OnboardWizard({ variant, initialPlan, onClose, onContact
     setBusy(true);
     try {
       const res = await api.submit(payload());
-      store.del(DRAFT_KEY);
+      if (!edit) store.del(DRAFT_KEY); // an edit link never touches the browser's own draft
       store.del(IDEM_KEY);
       setDraftId(null);
       setDone(res);
       trackEvent('generate_lead', { form: 'clinic_onboarding', plan: v.plan_code, reference: res.reference_number });
     } catch (e) {
+      // the server answered with an error: a corrected retry needs a new key, or it would be refused as a repeat (a network failure keeps the key)
+      if (e instanceof ApiError && e.statusCode !== undefined) store.del(IDEM_KEY);
       applyApiError(e);
       focusFirstInvalid();
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const resendLink = async () => {
+    if (!edit || busy) return;
+    setBusy(true);
+    setFormError('');
+    try {
+      await api.resendEditLink(edit.id);
+      setLinkSent(true);
+    } catch (e) {
+      setFormError(e instanceof ApiError ? e.message : 'Something went wrong. Please try again.');
     } finally {
       setBusy(false);
     }
@@ -691,7 +776,7 @@ export default function OnboardWizard({ variant, initialPlan, onClose, onContact
 
   const requestClose = async () => {
     if (!onClose || busy) return;
-    if (done || !dirty) { onClose(); return; }
+    if (done || !dirty || linkError) { onClose(); return; }
     setBusy(true);
     try {
       await saveStep(step, true); // keep what was typed as a draft, even if the step is unfinished
@@ -763,6 +848,9 @@ export default function OnboardWizard({ variant, initialPlan, onClose, onContact
     />
   );
 
+  /** Edit mode: wraps fields the applicant may not change in a disabled fieldset (display: contents, so the grid is unchanged). */
+  const lock = (k: keyof Values, node: ReactNode) => (edit ? <fieldset className="w-lock" disabled={!canEdit(k)}>{node}</fieldset> : node);
+
   const billFrom = billingFacility(v);
   const billCountry = billingCountry(v);
 
@@ -822,13 +910,13 @@ export default function OnboardWizard({ variant, initialPlan, onClose, onContact
         <>
           {/* step 1 fits the modal without scrolling: Clinic Name | Clinic Type on one row, the facility card below (styles: .w-compact, .fp in onboarding.css) */}
           <div className="w-fields w-grid w-compact">
-            <Field label="Clinic Name" htmlFor="w-clinic_name" required error={err('clinic_name')} ok={okMsg('clinic_name', avail.name, nameD, v.clinic_name.trim())}>
+            {lock('clinic_name', <Field label="Clinic Name" htmlFor="w-clinic_name" required error={err('clinic_name')} ok={okMsg('clinic_name', avail.name, nameD, v.clinic_name.trim())}>
               {input('clinic_name', { placeholder: 'Enter clinic name', autoComplete: 'organization' })}
-            </Field>
+            </Field>)}
             {/* <Field label="Clinic Code" htmlFor="w-clinic_code" required error={err('clinic_code')} hint="3–10 letters or digits. Suggested from the clinic name; you can change it." ok={okMsg('clinic_code', avail.code, codeD, v.clinic_code)}>
               {input('clinic_code', { placeholder: 'Enter clinic code', maxLength: 10 })}
             </Field> */}
-            <Field label="Clinic Type" htmlFor="w-clinic_type" required error={err('clinic_type')}>
+            {lock('clinic_type', <Field label="Clinic Type" htmlFor="w-clinic_type" required error={err('clinic_type')}>
               <SearchSelect
                 id="w-clinic_type"
                 value={v.clinic_type}
@@ -839,9 +927,9 @@ export default function OnboardWizard({ variant, initialPlan, onClose, onContact
                 onPick={(c) => { setV((p) => ({ ...p, clinic_type: c })); setTouched((p) => ({ ...p, clinic_type: true })); if (serverErrors.clinic_type) setServerErrors((p) => ({ ...p, clinic_type: undefined })); }}
                 onBlur={() => setTouched((p) => ({ ...p, clinic_type: true }))}
               />
-            </Field>
+            </Field>)}
             {/* once facilities are listed, the "1 of 5 added" counter carries the plan limit, so the hint line is dropped */}
-            <Field label="Facilities" htmlFor="w-facilities" required full error={err('facilities')} hint={planChosen && !v.facilities.length ? limitHint : undefined}>
+            {lock('facilities', <Field label="Facilities" htmlFor="w-facilities" required full error={err('facilities')} hint={planChosen && !v.facilities.length ? limitHint : undefined}>
               <FacilityPicker
                 id="w-facilities"
                 selected={v.facilities}
@@ -850,7 +938,7 @@ export default function OnboardWizard({ variant, initialPlan, onClose, onContact
                 invalid={!!err('facilities')}
                 onChange={(update) => { setV((p) => withFacilities(p, update(p.facilities))); if (serverErrors.facilities) setServerErrors((p) => ({ ...p, facilities: undefined })); }}
               />
-            </Field>
+            </Field>)}
           </div>
         </>
       );
@@ -861,13 +949,13 @@ export default function OnboardWizard({ variant, initialPlan, onClose, onContact
         <>
           {/* step 2: 2 rows of 3 columns (contact | email | phone, registration | notes | doctor); the address comes from the facilities */}
           <div className="w-fields w-grid3 w-compact">
-            <Field label="Contact Person" htmlFor="w-contact_person" required error={err('contact_person')}>
+            {lock('contact_person', <Field label="Contact Person" htmlFor="w-contact_person" required error={err('contact_person')}>
               {input('contact_person', { placeholder: 'e.g. Dr. Asha Rawat', autoComplete: 'name' })}
-            </Field>
-            <Field label="Email" htmlFor="w-email_id" required error={err('email_id')} ok={okMsg('email_id', avail.email, emailD, v.email_id.trim())}>
+            </Field>)}
+            {lock('email_id', <Field label="Email" htmlFor="w-email_id" required error={err('email_id')} ok={okMsg('email_id', avail.email, emailD, v.email_id.trim())} hint={edit ? 'The email address cannot be changed.' : undefined}>
               {input('email_id', { type: 'email', placeholder: 'e.g. admin@clinic.in', autoComplete: 'email', inputMode: 'email' })}
-            </Field>
-            <Field label="Phone" htmlFor="w-phone" required error={err('phone')} ok={okMsg('phone', avail.phone, phoneD, v.phone.trim())}>
+            </Field>)}
+            {lock('phone', <Field label="Phone" htmlFor="w-phone" required error={err('phone')} ok={okMsg('phone', avail.phone, phoneD, v.phone.trim())}>
               {/* country code (searchable, India +91 by default) + the number; a pasted "+44 ..." moves its code into the picker */}
               <div className="w-tel">
                 <PhoneCode id="w-phone" iso={phoneCc.iso} dial={phoneCc.dial} invalid={!!err('phone')}
@@ -886,15 +974,15 @@ export default function OnboardWizard({ variant, initialPlan, onClose, onContact
                   inputMode="tel"
                 />
               </div>
-            </Field>
-            <Field label="Registration / ID No." htmlFor="w-clinic_registration_id" required error={err('clinic_registration_id')}>
+            </Field>)}
+            {lock('clinic_registration_id', <Field label="Registration / ID No." htmlFor="w-clinic_registration_id" required error={err('clinic_registration_id')}>
               {input('clinic_registration_id', { placeholder: 'e.g. CL/2024/1234', maxLength: 60 })}
-            </Field>
-            <Field label="Additional Info" htmlFor="w-additional_info">
+            </Field>)}
+            {lock('additional_info', <Field label="Additional Info" htmlFor="w-additional_info">
               <textarea id="w-additional_info" rows={1} maxLength={1000} placeholder="Optional" value={v.additional_info} onChange={set('additional_info')} />
-            </Field>
+            </Field>)}
             {/* the explanation moved into a tooltip (and the screen-reader description) so the step needs no extra row */}
-            <div className="w-doc">
+            {lock('contact_is_doctor', <div className="w-doc">
               <span className="w-doc-label" aria-hidden="true">Doctor Role</span>
               <label className="w-doc-box" title="You sign in as Clinics Admin. With this ticked you also get the Doctor role and a doctor profile, and you choose which role to use when you sign in.">
                 <input type="checkbox" checked={v.contact_is_doctor} aria-describedby="w-doc-note" onChange={(e) => setV((p) => ({ ...p, contact_is_doctor: e.target.checked }))} />
@@ -902,7 +990,7 @@ export default function OnboardWizard({ variant, initialPlan, onClose, onContact
                 <Info size={14} aria-hidden="true" />
               </label>
               <span id="w-doc-note" className="sr-only">You sign in as Clinics Admin. With this ticked you also get the Doctor role and a doctor profile, and you choose which role to use when you sign in.</span>
-            </div>
+            </div>)}
           </div>
         </>
       );
@@ -912,7 +1000,7 @@ export default function OnboardWizard({ variant, initialPlan, onClose, onContact
       // same compact look as steps 1-2: coupon and Contact us left of the price summary, billing fields 3 per row
       return (
         <div className="w-s3">
-          <PlanStep
+          {lock('plan_code', <PlanStep
             plans={plans}
             plansReady={plansReady}
             onContact={onContact}
@@ -933,9 +1021,9 @@ export default function OnboardWizard({ variant, initialPlan, onClose, onContact
             onCurrency={(code) => setV((p) => ({ ...p, currency: code }))}
             onCoupon={(code) => { setV((p) => ({ ...p, coupon_code: code })); if (serverErrors.coupon_code) setServerErrors((p) => ({ ...p, coupon_code: undefined })); }}
             onQuote={setQuote}
-          />
+          />)}
 
-          <div className="w-fields w-grid3 w-compact">
+          {lock('billing_name', <div className="w-fields w-grid3 w-compact">
             <Field label="Billing Contact Name" htmlFor="w-billing_name" required={billingNeeded} error={err('billing_name')}>
               {input('billing_name', { placeholder: 'e.g. Accounts team or Dr. Asha Rawat', autoComplete: 'off' })}
             </Field>
@@ -987,7 +1075,7 @@ export default function OnboardWizard({ variant, initialPlan, onClose, onContact
             <Field label="State" htmlFor="w-billing_state" required={billingNeeded} error={err('billing_state')}>{stateSelect('billing_state')}</Field>
             <Field label="City" htmlFor="w-billing_city" required={billingNeeded} error={err('billing_city')}>{cityBox('billing_city')}</Field>
             <Field label="PIN / Postal Code" htmlFor="w-billing_pincode" required={billingNeeded} error={err('billing_pincode')}>{input('billing_pincode', { placeholder: 'e.g. 248001', inputMode: 'numeric', maxLength: 6, autoComplete: 'off' })}</Field>
-          </div>
+          </div>)}
           {/* a paid plan already says this in the price summary */}
           {!billingNeeded && <p className="w-note"><Info size={14} /> No payment is taken now. An invoice is sent after your application is approved.</p>}
         </div>
@@ -1041,8 +1129,8 @@ export default function OnboardWizard({ variant, initialPlan, onClose, onContact
         <button type="button" className="ob-icon-btn w-x" aria-label="Close" onClick={() => void requestClose()} disabled={busy}><X size={18} /></button>
       )}
       <Title id="w-title" className={done ? 'w-sr' : undefined}>Clinic Onboarding Request</Title>
-      {!done && <p>Complete the form below to begin your clinic&apos;s onboarding process.</p>}
-      {!done && (
+      {!done && <p>{edit ? 'Update the requested details and resubmit your application.' : <>Complete the form below to begin your clinic&apos;s onboarding process.</>}</p>}
+      {!done && !linkError && (
         <>
           <ol className="w-stepper" aria-label="Progress">
             {STEPS.map((n) => (
@@ -1074,9 +1162,9 @@ export default function OnboardWizard({ variant, initialPlan, onClose, onContact
       <div className="w-ok">
         <div className="w-ok-hero">
           <span className="w-ok-icon"><Check size={26} /></span>
-          <h3>Request Submitted Successfully!</h3>
+          <h3>{edit ? 'Application Resubmitted' : 'Request Submitted Successfully!'}</h3>
           <p className="w-ok-sub">
-            Thanks, <span className="text-uppercase">{v.contact_person.trim() || 'there'}</span>. Your clinic onboarding request has been received and a confirmation was sent to <b>{v.email_id.trim()}</b>.
+            Thanks, <span className="text-uppercase">{v.contact_person.trim() || 'there'}</span>. {edit ? 'Your updated application was sent back to our team for review' : 'Your clinic onboarding request has been received'} and a confirmation was sent to <b>{v.email_id.trim()}</b>.
           </p>
         </div>
 
@@ -1117,13 +1205,35 @@ export default function OnboardWizard({ variant, initialPlan, onClose, onContact
         </div>
       </div>
     );
+  } else if (linkError) {
+    content = (
+      <div className="w-body">
+        <p className="o-alert" role="alert">{linkError.msg}</p>
+        {linkSent
+          ? <p className="w-note" role="status"><Mail size={14} /> A new link was sent to the email address on file. Please check your inbox and spam folder.</p>
+          : linkError.canResend && (
+            <div className="row o-center">
+              <button type="button" className="ob-btn ob-btn-primary" disabled={busy} onClick={() => void resendLink()}>
+                {busy ? <><Loader2 size={16} className="spin" /> Sending…</> : <>Send me a new link <Mail size={16} /></>}
+              </button>
+            </div>
+          )}
+        {formError && <p className="o-alert" role="alert">{formError}</p>}
+      </div>
+    );
   } else if (resuming) {
-    content = <p className="o-empty"><Loader2 size={18} className="spin" /> Resuming your application…</p>;
+    content = <p className="o-empty"><Loader2 size={18} className="spin" /> {edit ? 'Opening your application…' : 'Resuming your application…'}</p>;
   } else {
     content = (
       <form onSubmit={onSubmit} noValidate className="w-form">
         <div className="w-body">
           {isMock && <p className="o-alert" role="status">Demo mode: the server address is not configured, so this application is kept in this browser only and will not reach our team.</p>}
+          {editInfo && (
+            <div className="w-editnote" role="status">
+              <p><b>Changes requested</b>{editInfo.note ? <>: <span className="w-editnote-text">{editInfo.note}</span></> : null}</p>
+              <p>You can change: {editInfo.sections.map((x) => EDIT_SECTION_LABELS[x] ?? x).join(', ') || 'nothing (please contact us)'}. Other details are shown for reference.</p>
+            </div>
+          )}
           {body()}
           {formError && <p className="o-alert" role="alert">{formError}</p>}
         </div>
@@ -1134,7 +1244,7 @@ export default function OnboardWizard({ variant, initialPlan, onClose, onContact
           <button type="submit" className="ob-btn ob-btn-primary" disabled={busy}>
             {busy
               ? <><Loader2 size={16} className="spin" /> {step < 4 ? 'Saving…' : 'Submitting…'}</>
-              : step < 4 ? <>Next <ArrowRight size={16} /></> : <>Submit application <ArrowRight size={16} /></>}
+              : step < 4 ? <>Next <ArrowRight size={16} /></> : <>{edit ? 'Resubmit application' : 'Submit application'} <ArrowRight size={16} /></>}
           </button>
         </div>
       </form>
