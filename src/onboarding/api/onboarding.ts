@@ -76,8 +76,10 @@ export interface RequestFields {
 }
 export interface SubmitPayload extends RequestFields {
   idempotency_key: string;
-  /** Draft id, when the application was started as a draft. */
+  /** Draft id, when the application was started as a draft (or the request id when resubmitting from an edit link). */
   request_id?: string;
+  /** Edit-link token, sent with request_id when resubmitting after "Changes Requested". */
+  t?: string;
   clinic_code: string;
   plan_code: PlanCode;
   billing_cycle: BillingCycle;
@@ -96,6 +98,27 @@ export interface DraftPayload {
 }
 export interface DraftSave { request_id: string; status: 'Draft'; last_step: number }
 export interface DraftInfo { request_id: string; status: string; last_step: number; plan_code: PlanCode; data: DraftData }
+
+/** Sections the admin can open for changes (backend EDIT_SECTIONS). */
+export type EditSection = 'clinic' | 'facilities' | 'contact' | 'registration' | 'billing' | 'plan';
+export const EDIT_SECTION_LABELS: Record<EditSection, string> = {
+  clinic: 'Clinic details', facilities: 'Facilities', contact: 'Contact person', registration: 'Registration', billing: 'Billing details', plan: 'Plan',
+};
+/** GET edit/:id?t= : the saved answers (pending changes applied) plus what the applicant may change. */
+export interface EditInfo {
+  request_id: string;
+  reference_number: string;
+  note?: string;
+  sections: EditSection[];
+  /** Backend field names that may change (e.g. "billing", "facilities"). */
+  editable_fields: string[];
+  locked_fields: string[];
+  expires_at?: string;
+  plan_code: PlanCode;
+  data: DraftData;
+}
+export interface EditSavePayload { t: string; step: 1 | 2 | 3 | 4; data: DraftData; partial?: boolean }
+export interface EditSave { request_id: string; status: 'Changes Requested'; saved: true }
 
 export interface Availability {
   email_available: boolean;
@@ -240,6 +263,9 @@ const real = {
   saveDraft: (p: DraftPayload) => http<DraftSave>('/draft', 'POST', { ...p, data: billingToApi(p.data) }),
   getDraft: (id: string) => http<DraftInfo>(`/draft/${enc(id)}`).then((d) => ({ ...d, data: billingFromApi(d.data) })),
   submit: (p: SubmitPayload) => http<SubmitResult>('/submit', 'POST', p),
+  getEdit: (id: string, t: string) => http<EditInfo>(`/edit/${enc(id)}${qs({ t })}`).then((d) => ({ ...d, data: billingFromApi(d.data) })),
+  saveEdit: (id: string, p: EditSavePayload) => http<EditSave>(`/edit/${enc(id)}`, 'POST', { ...p, data: billingToApi(p.data) }),
+  resendEditLink: (id: string) => http<{ sent: boolean; expires_at?: string }>(`/resend-edit-link/${enc(id)}`, 'POST', {}),
   checkAvailability: (q: AvailabilityQuery) => http<Availability>(`/check-availability${qs({ ...q })}`),
   contact: (p: ContactPayload) => http<{ enquiry_id: string; reference?: string }>('/contact', 'POST', p),
   status: (id: string, email?: string) => http<PublicStatus>(`/status/${enc(id)}${email ? qs({ email_id: email }) : ''}`),
@@ -478,7 +504,7 @@ const mock: OnboardingApi = {
     await wait(500);
     const db = load();
     if (db.idem[p.idempotency_key]) return db.idem[p.idempotency_key];
-    const { idempotency_key, request_id: draftId, ...fields } = p;
+    const { idempotency_key, request_id: draftId, t: _t, ...fields } = p; // eslint-disable-line @typescript-eslint/no-unused-vars
     const all = Object.values(db.requests);
     const mine = all.find((r) => r.email_id.toLowerCase() === p.email_id.toLowerCase());
     const others = all.filter((r) => r !== mine);
@@ -511,6 +537,19 @@ const mock: OnboardingApi = {
     db.idem[idempotency_key] = result;
     save(db);
     return result;
+  },
+
+  // edit links come from the server's email, so demo mode cannot open one
+  async getEdit(): Promise<EditInfo> {
+    throw new ApiError('Editing a submitted application needs the server.', {}, 404);
+  },
+
+  async saveEdit(): Promise<EditSave> {
+    throw new ApiError('Editing a submitted application needs the server.', {}, 404);
+  },
+
+  async resendEditLink(): Promise<{ sent: boolean }> {
+    throw new ApiError('Editing a submitted application needs the server.', {}, 404);
   },
 
   async checkAvailability(q) {
