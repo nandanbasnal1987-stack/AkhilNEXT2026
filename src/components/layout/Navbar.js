@@ -269,10 +269,6 @@ const [showModal, setShowModal] = useState(false);
 
        <div className='col-md-3 mt-2 text-end' style={{ whiteSpace: 'nowrap' }}>
 
-      
-          <LoginLink className="loginLink" source="clinic-header">
-            Login
-          </LoginLink>
   {['/Augastam', '/Clinic'].includes((pathname || '').replace(/\/+$/, '')) && (
     <>
       <button type="button" data-onboard-status data-onboard-source="augastam-header" className='signup-btn' style={{ marginRight: 6, padding: '8px 12px', fontSize: 14 }}>Track status</button>
