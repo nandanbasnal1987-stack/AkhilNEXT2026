@@ -1976,7 +1976,18 @@ body.page-clinic.body-inner button.navbar-toggler {color: #fff !important;backgr
 .contact-btn .arrow{font-size:18px;transition:0.3s;}
 .contact-btn:hover{background:#ffffff;box-shadow:0 4px 12px rgba(0,0,0,0.1);}
 .contact-btn:hover .arrow{transform:translateX(4px);}
-.talkExpert { background:none; border: 1px solid #0074e4; color: #0074e4; font-weight: 500; padding-right: 10px;}
+.talkExpert {
+    color: #0074c0;
+    background: none;
+    border: 1px solid #0074c0;
+    padding-right: 10px;
+    font-weight: 500;
+    border-radius: 4px;
+    min-height: 40px;
+    vertical-align: top;
+    font-size: 16px;
+    font-weight: 600;
+}
 .talkExpert img { vertical-align: bottom;  margin-left: 5px;}
 .talkExpert:hover { background: #0074e4; color: #fff;}
 .talkExpert:hover img {filter: brightness(0) invert(1);}
@@ -2610,3 +2621,118 @@ body{margin:0}
 .pricing-module__N_xU7G__price b {
     font-size: 46px;
 }
+
+
+.loginLink {
+      height: 40px;
+      padding: 0 22px;
+      background: none;
+      border: 1px solid #0074c0;
+      border-radius: 4px;
+      color: #0074c0;
+      font: 700 16px Arial;
+      cursor: pointer;
+      transition: background 0.25s, color 0.25s;
+      margin-right: 10px;
+    }
+
+.nav-new__tag {
+    color: #fff;
+    background: #c2410c;
+    border-radius: 6px 6px 6px 0;
+    height: 20px;
+    padding: 4px 7px;
+    font-size: 12px;
+    font-weight: 400;
+    line-height: 1;
+    display: inline-block !important;
+    vertical-align: top;
+}
+
+/*starts lightning effect css*/
+.lightning-effect {
+ position: relative;
+ overflow: hidden;
+}
+.lightning-effect:before {
+ content: "";
+ width: 50px;
+ position: absolute;
+ top: 0;
+ left: -50px;
+ bottom: 0;
+ z-index: 9;
+ background: -webkit-gradient(
+  linear,
+  left top,
+  right top,
+  from(rgba(255, 255, 255, 0.2)),
+  color-stop(50%, #fff),
+  to(rgba(255, 255, 255, 0.2))
+ );
+ background: linear-gradient(
+  to right,
+  rgba(255, 255, 255, 0.2) 0%,
+  #fff 50%,
+  rgba(255, 255, 255, 0.2) 100%
+ );
+}
+/*Hover*/
+.lightning-effect:hover:before {
+ -webkit-animation: lightning-effect 2s infinite ease-in-out;
+ animation: lightning-effect 2s infinite ease-in-out;
+}
+/*Keyframes*/
+@-webkit-keyframes lightning-effect {
+ 0% {
+  left: -50px;
+  background: -webkit-gradient(
+   linear,
+   left top,
+   right top,
+   from(rgba(164, 214, 247, 0.2)),
+   color-stop(50%, #fff),
+   to(rgba(255, 255, 255, 0.2))
+  );
+  background: linear-gradient(
+   to right,
+   rgba(255, 255, 255, 0.2) 0%,
+   #fff 50%,
+   rgba(255, 255, 255, 0.2) 100%
+  );
+ }
+ 50% {
+  left: 100%;
+ }
+ to {
+  left: -50px;
+  background: 0 0;
+ }
+}
+@keyframes lightning-effect {
+ 0% {
+  left: -50px;
+  background: -webkit-gradient(
+   linear,
+   left top,
+   right top,
+   from(rgba(255, 255, 255, 0.2)),
+   color-stop(50%, #fff),
+   to(rgba(255, 255, 255, 0.2))
+  );
+  background: linear-gradient(
+   to right,
+   rgba(255, 255, 255, 0.2) 0%,
+   #fff 50%,
+   rgba(255, 255, 255, 0.2) 100%
+  );
+ }
+ 50% {
+  left: 100%;
+ }
+ to {
+  left: -50px;
+  background: 0 0;
+ }
+}
+/*ends lightning effect css*/

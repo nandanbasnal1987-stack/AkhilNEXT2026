@@ -254,9 +254,9 @@ const [showModal, setShowModal] = useState(false);
                             )}
                           </div>
                         </div>
-                      </div>
+                      </div>  
                     </li>
-
+                    <li className="nav-item" style={{display: 'flex', alignItems:'center'}}><Link className="nav-link lightning-effect" href="/AugastamClinic" style={{color:'#0074c0', fontWeight:'600'}}>Augastam Clinic <span className='nav-new__tag'>New</span></Link></li>
                     <li className="nav-item"><Link className="nav-link" href="/OurClients">Clients</Link></li>
                     <li className="nav-item" style={{display:'none'}}><Link className="nav-link" href="#void">Partner</Link></li>
                     <li className="nav-item"><Link className="nav-link" href="/OurCareer">Career</Link></li>
@@ -268,6 +268,11 @@ const [showModal, setShowModal] = useState(false);
           </div>
 
        <div className='col-md-3 mt-2 text-end' style={{ whiteSpace: 'nowrap' }}>
+
+      
+          <LoginLink className="loginLink" source="clinic-header">
+            Login
+          </LoginLink>
   {['/Augastam', '/Clinic'].includes((pathname || '').replace(/\/+$/, '')) && (
     <>
       <button type="button" data-onboard-status data-onboard-source="augastam-header" className='signup-btn' style={{ marginRight: 6, padding: '8px 12px', fontSize: 14 }}>Track status</button>
