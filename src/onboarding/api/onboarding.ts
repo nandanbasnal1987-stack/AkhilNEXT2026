@@ -235,7 +235,8 @@ export interface PricingPlan {
   code: PlanCode; name: string; blurb: string; max_facilities: number | null; price_usd_monthly: number | null; features: string[]; facilities: string; note: string | null;
   monthly: PriceBlock; annual: PriceBlock & { saving_vs_monthly: number; saving_formatted: string }; price_source: string;
 }
-export interface PricingOffer { code: string; label: string; description: string; banner: string; discount_type: 'percent' | 'fixed'; value: number; valid_from: string | null; valid_to: string | null }
+/** `kind` 'coupon' needs its code entered; anything else applies by itself. */
+export interface PricingOffer { kind?: 'festive' | 'coupon'; code: string; label: string; description: string; banner: string; discount_type: 'percent' | 'fixed'; value: number; currency?: string | null; max_discount?: number | null; billing_cycle?: BillingCycle | 'any'; valid_from: string | null; valid_to: string | null }
 export interface PricingPlans { currency: PricingCurrency; plans: PricingPlan[]; offers: { active: PricingOffer[]; upcoming: PricingOffer[] } }
 export interface Quote {
   plan: { code: PlanCode; name: string; max_facilities: number | null }; billing_cycle: BillingCycle; currency: PricingCurrency;
