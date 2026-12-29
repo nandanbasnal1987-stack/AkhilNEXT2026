@@ -27,7 +27,7 @@ export const useOnboard = () => useContext(OnboardCtx);
 const PLANS: readonly string[] = ['free', 'standard', 'custom'];
 
 export default function OnboardProvider({ children }: { children: ReactNode }) {
-  const [state, setState] = useState<{ plan?: PlanCode; edit?: { id: string; t: string }; key: number } | null>(null);
+  const [state, setState] = useState<{ plan?: PlanCode; key: number } | null>(null);
   const [statusOpen, setStatusOpen] = useState(false);
   const [contactOpen, setContactOpen] = useState(false);
 
@@ -43,20 +43,6 @@ export default function OnboardProvider({ children }: { children: ReactNode }) {
     setState(null);
     setContactOpen(false);
     setStatusOpen(true);
-  }, []);
-
-  // the "Update my application" link in the changes-requested email: ?onboarding=edit&id=<request_id>&t=<token>
-  useEffect(() => {
-    const url = new URL(window.location.href);
-    const q = url.searchParams;
-    const id = q.get('id');
-    const t = q.get('t');
-    if (q.get('onboarding') !== 'edit' || !id || !t) return;
-    trackEvent('onboarding_open', { source: 'edit-link', plan: 'default' });
-    setState((s) => ({ edit: { id, t }, key: (s?.key ?? 0) + 1 }));
-    // keep the token out of the address bar (history, screenshots, shared links)
-    ['onboarding', 'id', 't'].forEach((k) => q.delete(k));
-    window.history.replaceState(window.history.state, '', `${url.pathname}${q.toString() ? `?${q}` : ''}${url.hash}`);
   }, []);
 
   // any element with data-onboard opens the form; data-onboard-status opens the status popup
@@ -95,7 +81,7 @@ export default function OnboardProvider({ children }: { children: ReactNode }) {
       )}
       {state && (
         <div className="ob-root">
-          <OnboardWizard key={state.key} variant="modal" initialPlan={state.plan} edit={state.edit} onClose={() => setState(null)} onContact={() => open('custom', 'wizard-plan-picker')} />
+          <OnboardWizard key={state.key} variant="modal" initialPlan={state.plan} onClose={() => setState(null)} onContact={() => open('custom', 'wizard-plan-picker')} />
         </div>
       )}
     </OnboardCtx.Provider>

@@ -1,11 +1,10 @@
 'use client';
 
 import { useEffect, useMemo, useState } from 'react';
-import { BadgePercent, Check, Info, Loader2, Tag, X } from 'lucide-react';
+import { BadgePercent, Check, Info, Loader2, Sparkles, Tag, X } from 'lucide-react';
 import { api } from './api/onboarding';
 import type { BillingCycle, Plan, PlanCode, PricingCurrencies, PricingPlan, PricingPlans, Quote } from './api/onboarding';
 import SearchSelect from './SearchSelect';
-import OfferList from './OfferList';
 import { loadCountries } from './geo';
 import type { CountryInfo } from './geo';
 
@@ -148,12 +147,13 @@ export default function PlanStep({ plans, plansReady, onContact, planError, plan
 
   return (
     <div className="pl">
-      {/* {offers.length > 0 && (
-        <OfferList
-          offers={offers} quote={quote} busy={busy} couponCode={couponCode} canApply={priced} money={money}
-          onApply={(code) => { setCouponText(code); onCoupon(code); }} onRemove={clearCoupon}
-        />
-      )} */}
+      {offers.length > 0 && (
+        <div className="pl-offers" role="status">
+          {offers.map((o) => (
+            <p key={o.code}><Sparkles size={15} aria-hidden="true" /> <b>{o.banner || o.label}</b>{o.valid_to ? <span> · ends {dateOf(o.valid_to)}</span> : null}</p>
+          ))}
+        </div>
+      )}
 
       <div className="pl-bar">
         <div className="w-cycle" role="group" aria-label="Billing cycle">

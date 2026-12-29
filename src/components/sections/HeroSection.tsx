@@ -36,7 +36,7 @@ export default function HeroSection() {
       <section className="hero" id="sec1-hero" style={{ display: "block" }}>
         <div className="scene" id="sec1-scene">
           <Image
-            src="/images/Clinic-banner.png"
+            src="/images/Clinic-banner-image.png"
             alt="Augastam clinic banner"
             width={0}
             height={0}

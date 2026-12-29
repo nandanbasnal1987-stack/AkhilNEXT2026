@@ -2602,3 +2602,11 @@ body{margin:0}
     position: inherit !important; top: auto !important; right: 0 !important; 
 }
 }
+
+.pricing-module__N_xU7G__strip span {
+    color: #b7c4e6; font-size: 13px;
+}
+
+.pricing-module__N_xU7G__price b {
+    font-size: 46px;
+}
