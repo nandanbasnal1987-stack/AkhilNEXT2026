@@ -699,3 +699,6 @@ select {
 /* .w-body .w-pp {
     display: none;
 } */
+
+
+.hero-logo img { background-color: #fff; padding: 8px 5px; border-radius: 5px; max-width: 94% !important;}
