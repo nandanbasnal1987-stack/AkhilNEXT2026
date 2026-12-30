@@ -2,7 +2,7 @@
 
 import { useEffect, useMemo, useState } from 'react';
 import type { KeyboardEvent } from 'react';
-import { MapPin, Plus, Trash2 } from 'lucide-react';
+import { Check, MapPin, Pencil, Plus, Trash2 } from 'lucide-react';
 import type { Facility } from './api/onboarding';
 import { Field } from './onboardUi';
 import SearchSelect from './SearchSelect';
@@ -35,6 +35,7 @@ export default function FacilityPicker({ id, selected, max, country, invalid, on
   const [ctryManual, setCtryManual] = useState(false); // the applicant picked the country by hand: a PIN will not change it
   const [fromPin, setFromPin] = useState(false);
   const [msg, setMsg] = useState('');
+  const [editing, setEditing] = useState<string | null>(null); // name of the added facility that is loaded in the form
   const [countries, setCountries] = useState<CountryInfo[]>([]);
   const [world, setWorld] = useState<World | null>(null);
 
@@ -48,6 +49,8 @@ export default function FacilityPicker({ id, selected, max, country, invalid, on
   // a facility starts in the clinic's country; follow it while nothing has been typed for this one
   useEffect(() => { if (!name && !addr && !state && !city && !pin) setCtry(country); }, [country]); // eslint-disable-line react-hooks/exhaustive-deps
 
+  // gone from the list (e.g. cut by a smaller plan) = no longer being edited
+  const current = selected.find((f) => f.facility_name === editing);
   const full = max !== null && selected.length >= max;
   const info = countries.find((c) => c.name.toLowerCase() === ctry.toLowerCase());
   const states = useMemo(() => (world && info ? world.states(info.iso) : []), [world, info]);
@@ -70,11 +73,29 @@ export default function FacilityPicker({ id, selected, max, country, invalid, on
     });
   };
 
+  useEffect(() => { if (editing) document.getElementById(id)?.focus(); }, [editing, id]);
+
+  const reset = () => {
+    setName(''); setAddr(''); setState(''); setCity(''); setPin(''); setMsg(''); setFromPin(false); setEditing(null);
+  };
+  const edit = (f: Facility) => {
+    setEditing(f.facility_name);
+    setName(f.facility_name);
+    setAddr(f.address?.address_line_1 ?? '');
+    setCtry(f.address?.country || country);
+    setState(f.address?.state ?? '');
+    setCity(f.address?.city ?? '');
+    setPin(f.address?.pincode ?? '');
+    setMsg(''); setFromPin(false);
+  };
+  const cancel = () => { reset(); setCtry(country); };
+
+  // adds a new facility, or saves the one being edited in its place
   const add = () => {
     const nm = name.trim().replace(/\s+/g, ' ').slice(0, 80);
     if (!nm) { setMsg('Enter the facility name.'); return; }
-    if (selected.some((f) => f.facility_name.toLowerCase() === nm.toLowerCase())) { setMsg(`"${nm}" is already added.`); return; }
-    if (full) { setMsg('Plan limit reached.'); return; }
+    if (selected.some((f) => f !== current && f.facility_name.toLowerCase() === nm.toLowerCase())) { setMsg(`"${nm}" is already added.`); return; }
+    if (full && !current) { setMsg('Plan limit reached.'); return; }
     const line = addr.trim().replace(/\s+/g, ' ').slice(0, 200);
     if (!line) { setMsg('Enter the address of this facility.'); return; }
     if (!state.trim()) { setMsg('Select the state of this facility.'); return; }
@@ -82,17 +103,21 @@ export default function FacilityPicker({ id, selected, max, country, invalid, on
     if (cityError(city, ctry)) { setMsg(cityError(city, ctry) as string); return; }
     if (!pin.trim()) { setMsg('Enter the PIN / postal code of this facility.'); return; }
     if (pinError(pin, state.trim(), ctry)) { setMsg(pinError(pin, state.trim(), ctry) as string); return; }
-    onChange((cur) => [...cur, { facility_id: '', facility_name: nm, address: { address_line_1: line, city: city.trim(), state: state.trim(), pincode: pin.trim(), country: ctry } }]);
-    setName(''); setAddr(''); setState(''); setCity(''); setPin(''); setMsg(''); setFromPin(false);
+    const entry: Facility = { facility_id: current?.facility_id ?? '', facility_name: nm, address: { address_line_1: line, city: city.trim(), state: state.trim(), pincode: pin.trim(), country: ctry } };
+    onChange((cur) => (current ? cur.map((x) => (x.facility_name === current.facility_name ? entry : x)) : [...cur, entry]));
+    if (current) cancel(); else reset();
   };
-  const remove = (n: string) => onChange((cur) => cur.filter((x) => x.facility_name !== n));
+  const remove = (n: string) => {
+    if (n === editing) cancel();
+    onChange((cur) => cur.filter((x) => x.facility_name !== n));
+  };
   const onEnter = (e: KeyboardEvent) => { if (e.key === 'Enter') { e.preventDefault(); add(); } };
 
   return (
     <div className="fp">
       {/* sits on the "Facilities" label line (positioned in CSS), so it takes no height of its own */}
       <span className="fp-count" aria-live="polite">{max === null ? `${selected.length} added` : `${selected.length} of ${max} added`}</span>
-      {full ? (
+      {full && !current ? (
         <p className="fp-full">You have added the {max} {max === 1 ? 'facility' : 'facilities'} your plan includes. Remove one to add another, or choose a bigger plan on the billing step.</p>
       ) : (
         <div className="fp-form">
@@ -132,7 +157,12 @@ export default function FacilityPicker({ id, selected, max, country, invalid, on
                 <input id={`${id}-city`} value={city} maxLength={80} placeholder={state ? 'City' : 'Type the city'} autoComplete="off" onChange={(e) => { setCity(e.target.value); clearMsg(); }} onKeyDown={onEnter} />
               )}
             </Field>
-            <button type="button" className="ob-btn ob-btn-primary ob-btn-sm fp-add" onClick={add}><Plus size={14} aria-hidden="true" /> Add</button>
+            <div className="fp-acts">
+              <button type="button" className="ob-btn ob-btn-primary ob-btn-sm fp-add" onClick={add}>
+                {current ? <><Check size={14} aria-hidden="true" /> Update</> : <><Plus size={14} aria-hidden="true" /> Add</>}
+              </button>
+              {current && <button type="button" className="fp-cancel" onClick={cancel}>Cancel</button>}
+            </div>
           </div>
           {fromPin && <small className="fp-note">Country, state and city filled from this PIN code. Change them if they are wrong.</small>}
           {msg && <p className="fp-msg" role="alert">{msg}</p>}
@@ -143,9 +173,10 @@ export default function FacilityPicker({ id, selected, max, country, invalid, on
       {selected.length > 0 && (
         <ul className="fp-list" aria-label="Facilities to create">
           {selected.map((f) => (
-            <li key={f.facility_name.toLowerCase()} title={lineOf(f) || 'No address'}>
+            <li key={f.facility_name.toLowerCase()} className={f === current ? 'fp-editing' : undefined} title={lineOf(f) || 'No address'}>
               <MapPin size={13} aria-hidden="true" />
               <b className="fp-txt">{f.facility_name}</b>
+              <button type="button" className="fp-edit" aria-label={`Edit ${f.facility_name}`} onClick={() => edit(f)}><Pencil size={13} /></button>
               <button type="button" className="fp-del" aria-label={`Remove ${f.facility_name}`} onClick={() => remove(f.facility_name)}><Trash2 size={13} /></button>
             </li>
           ))}

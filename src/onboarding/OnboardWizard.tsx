@@ -136,11 +136,13 @@ const billingCountry = (v: Values) => billingFacility(v)?.address?.country || v.
 /** Dropdown choice for a billing address typed by hand instead of taken from a facility. */
 const MANUAL_ADDRESS = 'Enter address manually';
 
-/** A new facility list: an address that came from a facility which is no longer listed is cleared. */
+/** A new facility list: an address taken from a facility follows its edit, and is cleared if that facility was removed. */
 function withFacilities(v: Values, facilities: Facility[]): Values {
   const from = billingFacility(v);
-  const gone = from && !facilities.some((f) => f.facility_name === from.facility_name);
-  return { ...v, facilities, ...(gone ? billingAddressOf() : {}) };
+  if (!from || facilities.includes(from)) return { ...v, facilities };
+  // same length = that facility was edited in place; shorter = it was removed
+  const edited = facilities.length === v.facilities.length ? facilities[v.facilities.indexOf(from)] : undefined;
+  return { ...v, facilities, ...billingAddressOf(edited) };
 }
 
 /* ------------------------------------------------------------------ validation */
@@ -155,7 +157,7 @@ function check(step: StepNo, v: Values, plan: Plan): Errors {
     if (!v.facilities.length) e.facilities = 'Add at least one facility.';
     else if (plan.max_facilities !== null && v.facilities.length > plan.max_facilities) e.facilities = facilityLimitMsg(plan);
     else if (v.facilities.some((f) => !f.address?.address_line_1?.trim() || !f.address.city?.trim() || !f.address.state?.trim() || !f.address.pincode?.trim())) {
-      e.facilities = 'Every facility needs an address, city, state and PIN code. Remove it and add it again.';
+      e.facilities = 'Every facility needs an address, city, state and PIN code. Edit it to fill them in.';
     }
     req('clinic_type', 'Select the clinic type.');
   }
@@ -1076,7 +1078,7 @@ export default function OnboardWizard({ variant, initialPlan, onClose, onContact
           <span className="w-ok-icon"><Check size={26} /></span>
           <h3>Request Submitted Successfully!</h3>
           <p className="w-ok-sub">
-            Thanks, <span className="text-uppercase">{v.contact_person.trim() || 'there'}</span>. Your clinic onboarding request has been received and a confirmation was sent to <b>{v.email_id.trim()}</b>.
+            Thanks, {v.contact_person.trim().toUpperCase() || 'THERE'}. Your clinic onboarding request has been received and a confirmation was sent to <b>{v.email_id.trim()}</b>.
           </p>
         </div>
 
