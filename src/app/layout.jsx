@@ -2,6 +2,7 @@
 // Bootstrap and the old global styles must not load here, and these styles must not leak there.
 import Script from 'next/script';
 import { SITE_URL, SITE_NAME } from '@/lib/seo';
+import OnboardProvider from '@/onboarding/OnboardProvider';
 
 const GA_ID = 'G-8S2DQW0014';
 
@@ -16,7 +17,8 @@ export default function RootLayout({ children }) {
   return (
     <html lang="en" suppressHydrationWarning>
       <body>
-        {children}
+        {/* opens the onboarding / contact popups from any data-onboard element */}
+        <OnboardProvider>{children}</OnboardProvider>
         <Script src={`https://www.googletagmanager.com/gtag/js?id=${GA_ID}`} strategy="afterInteractive" />
         <Script id="gtag-init" strategy="afterInteractive">
           {`window.dataLayer = window.dataLayer || [];

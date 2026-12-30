@@ -147,6 +147,7 @@ export default function PlanStep({ plans, plansReady, onContact, planError, plan
 
   return (
     <div className="pl">
+      {/* offer list banner hidden for now
       {offers.length > 0 && (
         <div className="pl-offers" role="status">
           {offers.map((o) => (
@@ -154,6 +155,7 @@ export default function PlanStep({ plans, plansReady, onContact, planError, plan
           ))}
         </div>
       )}
+      */}
 
       <div className="pl-bar">
         <div className="w-cycle" role="group" aria-label="Billing cycle">
