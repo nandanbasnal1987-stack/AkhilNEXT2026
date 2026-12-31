@@ -1,18 +1,20 @@
 'use client';
 
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import type { KeyboardEvent } from 'react';
 import { Check, MapPin, Pencil, Plus, Trash2 } from 'lucide-react';
 import type { Facility } from './api/onboarding';
 import { Field } from './onboardUi';
 import SearchSelect from './SearchSelect';
-import { cityError, loadCountries, loadWorld, lookupPin, pinError } from './geo';
+import { cityError, completePin, loadCountries, loadWorld, lookupPin, pinError } from './geo';
 import type { CountryInfo, World } from './geo';
 
 interface Props {
   id: string;
   selected: Facility[];
   max: number | null;
+  /** Prefills the facility name (numbered once taken); the applicant can change it. */
+  clinicName: string;
   /** The clinic's country: where a new facility starts (it can be changed per facility). */
   country: string;
   invalid: boolean;
@@ -21,23 +23,37 @@ interface Props {
 
 const lineOf = (f: Facility) => [f.address?.address_line_1, f.address?.city, f.address?.state, f.address?.pincode, f.address?.country].filter(Boolean).join(', ');
 
+// the clinic name, or "<clinic name> 2", "3"... when an added facility already has it (names must differ)
+function freeName(clinicName: string, taken: Facility[]) {
+  const base = clinicName.trim().replace(/\s+/g, ' ');
+  if (!base) return '';
+  const used = new Set(taken.map((f) => f.facility_name.toLowerCase()));
+  for (let n = 1; ; n += 1) {
+    const suffix = n === 1 ? '' : ` ${n}`;
+    const name = base.slice(0, 80 - suffix.length).trim() + suffix;
+    if (!used.has(name.toLowerCase())) return name;
+  }
+}
+
 /**
  * The clinic's facilities are created at approval, so the applicant adds each one here with its name and address.
  * Country, state and city are searchable lists for every country (country-state-city); the Add button sits at the end of the form.
  */
-export default function FacilityPicker({ id, selected, max, country, invalid, onChange }: Props) {
-  const [name, setName] = useState('');
+export default function FacilityPicker({ id, selected, max, clinicName, country, invalid, onChange }: Props) {
+  const [typedName, setName] = useState<string | null>(null); // null = not typed: take the clinic name
   const [addr, setAddr] = useState('');
   const [ctry, setCtry] = useState(country);
   const [state, setState] = useState('');
   const [city, setCity] = useState('');
   const [pin, setPin] = useState('');
-  const [ctryManual, setCtryManual] = useState(false); // the applicant picked the country by hand: a PIN will not change it
-  const [fromPin, setFromPin] = useState(false);
+  const [fromPin, setFromPin] = useState(''); // the PIN that filled state and city
+  const [pinMiss, setPinMiss] = useState(false);
+  const latestPin = useRef(''); // the complete PIN being looked up: a late answer for another one is ignored
   const [msg, setMsg] = useState('');
   const [editing, setEditing] = useState<string | null>(null); // name of the added facility that is loaded in the form
   const [countries, setCountries] = useState<CountryInfo[]>([]);
   const [world, setWorld] = useState<World | null>(null);
+  const name = typedName ?? freeName(clinicName, selected);
 
   useEffect(() => {
     let live = true;
@@ -47,7 +63,7 @@ export default function FacilityPicker({ id, selected, max, country, invalid, on
   }, []);
 
   // a facility starts in the clinic's country; follow it while nothing has been typed for this one
-  useEffect(() => { if (!name && !addr && !state && !city && !pin) setCtry(country); }, [country]); // eslint-disable-line react-hooks/exhaustive-deps
+  useEffect(() => { if (!typedName && !addr && !state && !city && !pin) setCtry(country); }, [country]); // eslint-disable-line react-hooks/exhaustive-deps
 
   // gone from the list (e.g. cut by a smaller plan) = no longer being edited
   const current = selected.find((f) => f.facility_name === editing);
@@ -60,23 +76,30 @@ export default function FacilityPicker({ id, selected, max, country, invalid, on
 
   const clearMsg = () => { if (msg) setMsg(''); };
 
-  // a PIN / postal code that is known fills the country, state and city by itself (India and the United States)
+  // state or city chosen by hand: they are no longer the PIN's, and a lookup still running must not replace them
+  const byHand = () => { latestPin.current = ''; setFromPin(''); setPinMiss(false); };
+
+  // once the whole PIN / postal code is typed it fills state and city (India and the United States); the country is never changed
   const onPin = (value: string) => {
     setPin(value);
     clearMsg();
-    setFromPin(false);
-    const v = value.trim();
-    if (!/^\d{5,6}$/.test(v)) return;
-    lookupPin(v, ctry, !ctryManual).then((hit) => {
-      if (!hit) return;
-      setCtry(hit.country); setState(hit.state); setCity(hit.city); setFromPin(true);
+    const code = completePin(value, ctry);
+    if (code === latestPin.current) return;
+    latestPin.current = code;
+    setPinMiss(false);
+    if (fromPin && code !== fromPin) { setState(''); setCity(''); setFromPin(''); }
+    if (!code) return;
+    lookupPin(code, ctry).then((hit) => {
+      if (latestPin.current !== code) return;
+      if (!hit) { setPinMiss(true); return; }
+      setState(hit.state); setCity(hit.city); setFromPin(code);
     });
   };
 
   useEffect(() => { if (editing) document.getElementById(id)?.focus(); }, [editing, id]);
 
   const reset = () => {
-    setName(''); setAddr(''); setState(''); setCity(''); setPin(''); setMsg(''); setFromPin(false); setEditing(null);
+    setName(null); setAddr(''); setState(''); setCity(''); setPin(''); setMsg(''); setEditing(null); byHand();
   };
   const edit = (f: Facility) => {
     setEditing(f.facility_name);
@@ -86,7 +109,7 @@ export default function FacilityPicker({ id, selected, max, country, invalid, on
     setState(f.address?.state ?? '');
     setCity(f.address?.city ?? '');
     setPin(f.address?.pincode ?? '');
-    setMsg(''); setFromPin(false);
+    setMsg(''); byHand();
   };
   const cancel = () => { reset(); setCtry(country); };
 
@@ -139,22 +162,22 @@ export default function FacilityPicker({ id, selected, max, country, invalid, on
           <div className="fp-row fp-row-b">
             <Field label="Country" htmlFor={`${id}-country`} required>
               <SearchSelect id={`${id}-country`} strict value={ctry} options={countryNames} placeholder="Search country"
-                onPick={(c) => { setCtry(c); setCtryManual(true); setState(''); setCity(''); setPin(''); setFromPin(false); clearMsg(); }} />
+                onPick={(c) => { setCtry(c); setState(''); setCity(''); setPin(''); byHand(); clearMsg(); }} />
             </Field>
             <Field label="State / Province" htmlFor={`${id}-state`} required>
               {states.length ? (
                 <SearchSelect id={`${id}-state`} strict value={state} options={states.map((s) => s.name)} placeholder="Search state"
-                  onPick={(s) => { setState(s); setCity(''); clearMsg(); }} />
+                  onPick={(s) => { setState(s); setCity(''); byHand(); clearMsg(); }} />
               ) : (
-                <input id={`${id}-state`} value={state} maxLength={80} placeholder="State / province / region" autoComplete="off" onChange={(e) => { setState(e.target.value); setCity(''); }} onKeyDown={onEnter} />
+                <input id={`${id}-state`} value={state} maxLength={80} placeholder="State / province / region" autoComplete="off" onChange={(e) => { setState(e.target.value); setCity(''); byHand(); }} onKeyDown={onEnter} />
               )}
             </Field>
             <Field label="City" htmlFor={`${id}-city`} required>
               {cities.length ? (
                 <SearchSelect id={`${id}-city`} value={city} options={cities} placeholder={state ? `Search a city in ${state}` : 'Search city'}
-                  onPick={(c) => { setCity(c); clearMsg(); }} />
+                  onPick={(c) => { setCity(c); byHand(); clearMsg(); }} />
               ) : (
-                <input id={`${id}-city`} value={city} maxLength={80} placeholder={state ? 'City' : 'Type the city'} autoComplete="off" onChange={(e) => { setCity(e.target.value); clearMsg(); }} onKeyDown={onEnter} />
+                <input id={`${id}-city`} value={city} maxLength={80} placeholder={state ? 'City' : 'Type the city'} autoComplete="off" onChange={(e) => { setCity(e.target.value); byHand(); clearMsg(); }} onKeyDown={onEnter} />
               )}
             </Field>
             <div className="fp-acts">
@@ -164,7 +187,8 @@ export default function FacilityPicker({ id, selected, max, country, invalid, on
               {current && <button type="button" className="fp-cancel" onClick={cancel}>Cancel</button>}
             </div>
           </div>
-          {fromPin && <small className="fp-note">Country, state and city filled from this PIN code. Change them if they are wrong.</small>}
+          {fromPin && <small className="fp-note">State and city filled from this PIN code. Change them if they are wrong.</small>}
+          {pinMiss && <small className="fp-note" role="status">No address found for this PIN code. Check it, or choose the state and city yourself.</small>}
           {msg && <p className="fp-msg" role="alert">{msg}</p>}
         </div>
       )}

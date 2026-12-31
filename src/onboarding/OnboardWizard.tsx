@@ -12,7 +12,7 @@ import { trackEvent } from '@/lib/analytics';
 import PlanStep from './PlanStep';
 import SearchSelect from './SearchSelect';
 import FacilityPicker from './FacilityPicker';
-import { cityError, citiesOf, contactPhoneError, DEFAULT_DIAL, dialOfIso, isIndia, joinPhone, loadCities, loadCountries, loadGeo, lookupPin, pinError, splitPhone, stateNames } from './geo';
+import { cityError, citiesOf, completePin, contactPhoneError, DEFAULT_DIAL, dialOfIso, isIndia, joinPhone, loadCities, loadCountries, loadGeo, lookupPin, pinError, splitPhone, stateNames } from './geo';
 import PhoneCode from './PhoneCode';
 
 /* ------------------------------------------------------------------ model */
@@ -431,19 +431,9 @@ export default function OnboardWizard({ variant, initialPlan, onClose, onContact
     setV((p) => (p.billing_address.trim() ? p : { ...p, ...billingAddressOf(p.facilities[0]) }));
   }, [step, v.facilities]);
 
-  // a PIN typed by hand fills state and city; a facility's own address is left as it was entered
-  const billPinD = useDebounced(v.billing_pincode, 350);
-  useEffect(() => {
-    const p = billPinD.trim();
-    if (billingFacility(v) || !/^\d{5,6}$/.test(p)) return undefined;
-    let live = true;
-    lookupPin(p, billingCountry(v), false).then((hit) => {
-      if (!live || !hit) return;
-      setV((prev) => (prev.billing_pincode.trim() !== p ? prev : { ...prev, billing_state: hit.state, billing_city: hit.city }));
-    });
-    return () => { live = false; };
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [billPinD]);
+  const [billFromPin, setBillFromPin] = useState(''); // the PIN that filled the billing state and city
+  const [billPinMiss, setBillPinMiss] = useState(false);
+  const latestBillPin = useRef(''); // the complete PIN being looked up: a late answer for another one is ignored
 
   // until one of them is typed by hand, the billing name, email and phone follow the contact fields
   useEffect(() => {
@@ -751,7 +741,7 @@ export default function OnboardWizard({ variant, initialPlan, onClose, onContact
     <input
       id={`w-${k}`}
       value={v[k]}
-      onChange={k === 'clinic_code' ? setCode : BILLING_COPIED.includes(k) ? editBilling(k) : set(k)}
+      onChange={k === 'clinic_code' ? setCode : BILLING_COPIED.includes(k) ? editBilling(k) : k === 'billing_pincode' ? setBillPin : k === 'billing_state' || k === 'billing_city' ? (e) => { billByHand(); set(k)(e); } : set(k)}
       onBlur={blur(k)}
       aria-invalid={err(k) ? true : undefined}
       aria-describedby={err(k) ? `w-${k}-msg` : undefined}
@@ -768,8 +758,30 @@ export default function OnboardWizard({ variant, initialPlan, onClose, onContact
   const billFrom = billingFacility(v);
   const billCountry = billingCountry(v);
 
+  // billing state or city chosen by hand (or with a whole address): they are no longer the PIN's, and a lookup still running must not replace them
+  const billByHand = () => { latestBillPin.current = ''; setBillFromPin(''); setBillPinMiss(false); };
+
+  // same as the facility form: only a complete PIN / ZIP fills state and city, within the billing country
+  const setBillPin = (e: ChangeEvent<HTMLInputElement>) => {
+    set('billing_pincode')(e);
+    const code = completePin(e.target.value, billCountry);
+    if (code === latestBillPin.current) return;
+    latestBillPin.current = code;
+    setBillPinMiss(false);
+    if (billFromPin && code !== billFromPin) { setV((p) => ({ ...p, billing_state: '', billing_city: '' })); setBillFromPin(''); }
+    if (!code) return;
+    lookupPin(code, billCountry).then((hit) => {
+      if (latestBillPin.current !== code) return;
+      if (!hit) { setBillPinMiss(true); return; }
+      setV((p) => ({ ...p, billing_state: hit.state, billing_city: hit.city }));
+      setServerErrors((p) => ({ ...p, billing_state: undefined, billing_city: undefined }));
+      setBillFromPin(code);
+    });
+  };
+
   /** A value picked in a SearchSelect: same effect as typing it. */
   const pick = (k: 'billing_state' | 'billing_city') => (value: string) => {
+    billByHand();
     setV((p) => ({ ...p, [k]: value }));
     if (serverErrors[k]) setServerErrors((p) => ({ ...p, [k]: undefined }));
   };
@@ -848,6 +860,7 @@ export default function OnboardWizard({ variant, initialPlan, onClose, onContact
                 id="w-facilities"
                 selected={v.facilities}
                 max={planChosen ? plan.max_facilities : null}
+                clinicName={v.clinic_name}
                 country={v.country}
                 invalid={!!err('facilities')}
                 onChange={(update) => { setV((p) => withFacilities(p, update(p.facilities))); if (serverErrors.facilities) setServerErrors((p) => ({ ...p, facilities: undefined })); }}
@@ -975,6 +988,7 @@ export default function OnboardWizard({ variant, initialPlan, onClose, onContact
                 onPick={(name) => {
                   const facility = v.facilities.find((f) => f.facility_name === name);
                   setBillManual(!facility);
+                  billByHand();
                   setV((p) => ({ ...p, ...billingAddressOf(facility) }));
                   setServerErrors((p) => ({ ...p, billing_address: undefined, billing_city: undefined, billing_state: undefined, billing_pincode: undefined }));
                 }}
@@ -988,7 +1002,8 @@ export default function OnboardWizard({ variant, initialPlan, onClose, onContact
             </Field>
             <Field label="State" htmlFor="w-billing_state" required={billingNeeded} error={err('billing_state')}>{stateSelect('billing_state')}</Field>
             <Field label="City" htmlFor="w-billing_city" required={billingNeeded} error={err('billing_city')}>{cityBox('billing_city')}</Field>
-            <Field label="PIN / Postal Code" htmlFor="w-billing_pincode" required={billingNeeded} error={err('billing_pincode')}>{input('billing_pincode', { placeholder: 'e.g. 248001', inputMode: 'numeric', maxLength: 6, autoComplete: 'off' })}</Field>
+            <Field label="PIN / Postal Code" htmlFor="w-billing_pincode" required={billingNeeded} error={err('billing_pincode')}
+              hint={billPinMiss ? 'No address found for this PIN code. Check it, or choose the state and city yourself.' : billFromPin ? 'State and city filled from this PIN code.' : undefined}>{input('billing_pincode', { placeholder: 'e.g. 248001', inputMode: isIndia(billingCountry(v)) ? 'numeric' : undefined, maxLength: isIndia(billingCountry(v)) ? 6 : 10, autoComplete: 'off' })}</Field>
           </div>
           {/* a paid plan already says this in the price summary */}
           {!billingNeeded && <p className="w-note"><Info size={14} /> No payment is taken now. An invoice is sent after your application is approved.</p>}

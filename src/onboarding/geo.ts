@@ -103,51 +103,68 @@ export function loadWorld(): Promise<World> {
   return worldP;
 }
 
-export interface PinHit { country: string; state: string; city: string; source: 'india' | 'us' }
+export interface PinHit { state: string; city: string }
 
 const squash = (s: string) => s.toLowerCase().replace(/[^a-z0-9]/g, '');
 
+const words = (s: string) => s.toLowerCase().replace(/[^a-z0-9]+/g, ' ').trim();
+
+/** The listed city of a district: the same name, or one that differs by whole words ("Kanpur Nagar" -> "Kanpur"); else the district itself. */
+function cityOf(district: string, cities: string[]): string {
+  const same = cities.find((c) => squash(c) === squash(district));
+  if (same) return same;
+  const d = words(district) + ' ';
+  const near = cities.filter((c) => d.startsWith(words(c) + ' ') || (words(c) + ' ').startsWith(d)).sort((a, b) => a.length - b.length);
+  return near[0] ?? district;
+}
+
 /** An Indian PIN (6 digits): state and district from India Post data (india-post-pincode), city matched to country-state-city's list. */
 async function pinIndia(pin: string): Promise<PinHit | null> {
-  if (!/^\d{6}$/.test(pin)) return null;
   const { lookupPincode } = await import('india-post-pincode');
   const hit = lookupPincode(pin);
-  if (!hit) return null;
+  if (!hit?.district) return null;
+  await loadGeo();
   const csc = await import('country-state-city');
   const states = csc.State.getStatesOfCountry('IN');
   const want = squash(hit.state);
   const st = states.find((s) => squash(s.name) === want) ?? states.find((s) => squash(s.name).includes(want) || want.includes(squash(s.name)));
   const cities = st ? Array.from(new Set(csc.City.getCitiesOfState('IN', st.isoCode).map((c) => c.name))) : [];
-  const d = squash(hit.district);
-  const city = cities.find((c) => squash(c) === d) ?? cities.find((c) => d.startsWith(squash(c)) || squash(c).startsWith(d)) ?? hit.district;
-  return { country: 'India', state: st?.name ?? hit.state, city, source: 'india' };
+  const state = st?.name ?? hit.state;
+  // the two PIN data sets disagree on a few codes: never fill a state that the check on "Add" would reject
+  if (pinError(pin, state)) return null;
+  return { state, city: cityOf(hit.district, cities) };
 }
 
 /** A US ZIP code (5 digits): city and state from the zipcodes package. */
 async function pinUS(pin: string): Promise<PinHit | null> {
-  if (!/^\d{5}$/.test(pin)) return null;
   const mod = await import('zipcodes');
   const z = (mod.default ?? (mod as unknown as typeof mod.default)).lookup(pin);
   if (!z) return null;
   const csc = await import('country-state-city');
   const st = csc.State.getStateByCodeAndCountry(z.state, 'US');
-  return { country: 'United States', state: st?.name ?? z.state, city: z.city, source: 'us' };
+  return { state: st?.name ?? z.state, city: z.city };
 }
 
 /**
- * Looks a postal code up offline and returns the country, state and city it belongs to (India and the United States have data).
- * The applicant's current country is tried first; another country is only suggested when `allowSwitch` (the applicant has not chosen one by hand).
+ * The complete postal code in what has been typed so far, or '' while it is incomplete or the country has no lookup data:
+ * 6 digits in India, a 5-digit ZIP (ZIP+4 allowed) in the United States.
  */
-export async function lookupPin(raw: string, country: string, allowSwitch: boolean): Promise<PinHit | null> {
-  const pin = raw.replace(/\s+/g, '');
-  const order: (() => Promise<PinHit | null>)[] = [];
-  if (isIndia(country)) { order.push(() => pinIndia(pin)); if (allowSwitch) order.push(() => pinUS(pin)); }
-  else if (country === 'United States') { order.push(() => pinUS(pin)); if (allowSwitch) order.push(() => pinIndia(pin)); }
-  else if (allowSwitch) order.push(() => pinIndia(pin), () => pinUS(pin));
-  for (const run of order) {
-    try { const hit = await run(); if (hit) return hit; } catch { /* data not available: leave the fields as they are */ }
+export function completePin(raw: string, country: string): string {
+  const p = raw.replace(/\s+/g, '');
+  if (isIndia(country)) return /^\d{6}$/.test(p) ? p : '';
+  if (country === 'United States') return /^\d{5}(-\d{0,4})?$/.test(p) ? p.slice(0, 5) : '';
+  return '';
+}
+
+/** Looks a complete postal code up offline and returns its state and city, within the chosen country only. */
+export async function lookupPin(raw: string, country: string): Promise<PinHit | null> {
+  const pin = completePin(raw, country);
+  if (!pin) return null;
+  try {
+    return await (isIndia(country) ? pinIndia(pin) : pinUS(pin));
+  } catch {
+    return null; // data not available: the fields are left as they are
   }
-  return null;
 }
 
 export const stateNames = (): string[] => STATES.map(([name]) => name);
