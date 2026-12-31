@@ -881,9 +881,15 @@
 .ob-root .fp-txt { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-weight: 600; }
 .ob-root .fp-del { flex: none; width: 24px; height: 24px; display: grid; place-items: center; border-radius: 50%; border: 0; background: transparent; color: var(--muted); cursor: pointer; transition: color 0.2s, background 0.2s; }
 .ob-root .fp-del:hover { color: #e11d48; background: color-mix(in srgb, #e11d48 12%, transparent); }
+.ob-root .fp-edit { flex: none; width: 24px; height: 24px; display: grid; place-items: center; border-radius: 50%; border: 0; background: transparent; color: var(--muted); cursor: pointer; transition: color 0.2s, background 0.2s; }
+.ob-root .fp-edit:hover { color: var(--primary-text); background: color-mix(in srgb, var(--primary-text) 12%, transparent); }
+.ob-root .fp-list li.fp-editing { outline: 2px solid var(--primary-text); outline-offset: -1px; }
+.ob-root .fp-acts { display: flex; align-items: center; gap: 0.5rem; }
+.ob-root .fp-cancel { border: 0; background: transparent; padding: 0; font: inherit; font-size: 0.8rem; font-weight: 600; color: var(--muted); cursor: pointer; }
+.ob-root .fp-cancel:hover { color: var(--fg); text-decoration: underline; }
 @media (max-width: 560px) {
   .ob-root .fp-row-a, .ob-root .fp-row-b { grid-template-columns: 1fr; }
-  .ob-root .fp-add { width: 100%; }
+  .ob-root .fp-add { flex: 1; }
 }
 
 /* no plans on the server: only a contact card */
